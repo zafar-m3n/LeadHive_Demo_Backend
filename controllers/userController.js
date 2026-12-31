@@ -61,13 +61,16 @@ const getUsers = async (req, res) => {
 
     const { rows, count } = await User.findAndCountAll({
       where: {
-        is_active: true,
         id: {
           [require("sequelize").Op.ne]: 1,
         },
       },
       include: [{ model: Role, attributes: ["id", "value", "label"] }],
-      order: [["id", "ASC"]],
+      // Deactivated people come last, so an admin can bring them back
+      order: [
+        ["is_active", "DESC"],
+        ["id", "ASC"],
+      ],
       offset,
       limit,
     });

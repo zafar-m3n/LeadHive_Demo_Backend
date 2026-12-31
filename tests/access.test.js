@@ -65,6 +65,18 @@ test("passwords need at least 8 characters", async () => {
   assert.equal((await change("long enough")).status, 200);
 });
 
+test("deactivated people stay in the user list and can be brought back", async () => {
+  const user = await t.models.User.create({ id: 40, role_id: 3, full_name: "x", email: "user40@test.com", password_hash: "x" });
+  const lastListed = async () => (await t.api(2, "GET", "/users?limit=100")).data.users.at(-1);
+
+  assert.equal((await t.api(2, "DELETE", `/users/${user.id}`)).status, 200);
+  assert.deepEqual([(await lastListed()).id, (await lastListed()).is_active], [40, false]);
+  assert.equal((await t.api(40, "GET", "/leads")).status, 401);
+
+  assert.equal((await t.api(2, "PUT", `/users/${user.id}`, { is_active: true })).status, 200);
+  assert.equal((await t.api(40, "GET", "/leads")).status, 200);
+});
+
 test("too many wrong passwords block that account only", async () => {
   const login = (email, password) => t.api(null, "POST", "/auth/login", { email, password });
   for (let i = 0; i < 10; i++) assert.equal((await login("user11@test.com", "wrong")).status, 401);
