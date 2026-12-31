@@ -112,8 +112,6 @@ Every role gets a dashboard built for the decisions they actually make:
 | Database | MySQL, via Sequelize 6 ORM |
 | Auth | JSON Web Tokens (`jsonwebtoken`) + `bcrypt` password hashing |
 | Scheduling | `node-cron` (drives the lead retirement job) |
-| File handling | `multer` (CSV/file uploads) |
-| Validation | `zod` |
 | Logging (dev) | `morgan` |
 
 ---
@@ -145,7 +143,13 @@ mysql -u leadhive -p leadhive_db < database/schema.sql
 npm run create-admin -- "Full Name" admin@example.com
 ```
 
-An existing database is updated with the files in `database/migrations/`, in order, **before** deploying the version that needs them. Never load `schema.sql` into a database that already holds data.
+### Tests
+
+`npm test` runs the API against temporary databases named `leadhive_test_*` on the MySQL server from `.env`, and drops them afterwards. The MySQL user must be allowed to create databases. The real database is not touched.
+
+### Updating an existing database
+
+It is updated with the files in `database/migrations/`, in order, **before** deploying the version that needs them. Never load `schema.sql` into a database that already holds data.
 
 ---
 
@@ -175,7 +179,7 @@ An existing database is updated with the files in `database/migrations/`, in ord
 app.js          Express app: middleware and routes
 index.js        Entry point: database connection, server start, scheduler
 controllers/    Request handlers — one file per feature area
-routes/         Express routers, mounted under /api/v1 in index.js
+routes/         Express routers, mounted under /api/v1 in app.js
 models/         Sequelize models, with associations centralized in models/index.js
 middlewares/    JWT auth and role-based access control
 jobs/           Lead retirement business logic (preview + run)
@@ -183,7 +187,8 @@ schedulers/     Cron wiring for background jobs
 scripts/        One-off commands (create the first admin)
 config/         Database connection
 database/       Schema for a new database, and migrations for an existing one
-utils/          Shared response helpers
+tests/          Automated tests (npm test)
+utils/          Shared helpers: responses, lead access, sale credit
 ```
 
 ---

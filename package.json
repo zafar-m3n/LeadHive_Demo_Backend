@@ -4,7 +4,7 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
+    "test": "node --test",
     "start": "node index.js",
     "dev": "nodemon index.js",
     "create-admin": "node scripts/createAdmin.js"
@@ -14,23 +14,19 @@
   "license": "ISC",
   "dependencies": {
     "bcrypt": "^6.0.0",
+    "colors": "^1.4.0",
     "cors": "^2.8.5",
     "dotenv": "^17.2.1",
-    "ejs": "^3.1.10",
     "express": "^5.1.0",
     "express-rate-limit": "^8.7.6",
     "jsonwebtoken": "^9.0.2",
     "morgan": "^1.10.1",
-    "multer": "^2.0.2",
     "mysql2": "^3.14.2",
     "node-cron": "^4.2.1",
-    "puppeteer": "^24.15.0",
     "sequelize": "^6.37.7",
-    "validator": "^13.15.35",
-    "zod": "^4.0.17"
+    "validator": "^13.15.35"
   },
   "devDependencies": {
-    "colors": "^1.4.0",
     "nodemon": "^3.1.10"
   }
 }

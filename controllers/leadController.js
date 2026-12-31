@@ -112,6 +112,7 @@ const createLead = async (req, res) => {
       await t.rollback();
     } catch (_) {}
 
+    if (err.name === "SequelizeValidationError") return resError(res, "Please enter a valid email address", 400);
     return resError(res, "Internal server error", 500);
   }
 };
@@ -510,6 +511,7 @@ const updateLead = async (req, res) => {
       await t.rollback();
     } catch (_) {}
 
+    if (err.name === "SequelizeValidationError") return resError(res, "Please enter a valid email address", 400);
     return resError(res, "Internal server error", 500);
   }
 };

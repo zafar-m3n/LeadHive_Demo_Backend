@@ -1,0 +1,108 @@
+const { test, before, after } = require("node:test");
+const assert = require("node:assert/strict");
+const { startApp } = require("./setup");
+
+let t;
+before(async () => (t = await startApp("access")));
+after(() => t.stop());
+
+test("nobody can sign themselves up", async () => {
+  const body = { full_name: "x", email: "x@test.com", password: "secret", role_id: 1 };
+  assert.equal((await t.api(null, "POST", "/auth/register", body)).status, 404);
+  assert.equal(await t.models.User.count({ where: { email: "x@test.com" } }), 0);
+});
+
+test("everyone can log in from any address, until the account is deactivated or demoted", async () => {
+  const login = await t.api(null, "POST", "/auth/login", { email: "user21@test.com", password: "secret" });
+  assert.equal(login.status, 200);
+  assert.equal(login.data.user.role.value, "sales_rep");
+
+  await t.models.User.create({ id: 30, role_id: 1, full_name: "x", email: "user30@test.com", password_hash: "x" });
+  assert.equal((await t.api(30, "GET", "/users")).status, 200);
+  await t.models.User.update({ role_id: 3 }, { where: { id: 30 } });
+  assert.equal((await t.api(30, "GET", "/users")).status, 403);
+  await t.models.User.update({ is_active: false }, { where: { id: 30 } });
+  assert.equal((await t.api(30, "GET", "/leads")).status, 401);
+});
+
+test("too many wrong passwords block that account only", async () => {
+  const login = (email, password) => t.api(null, "POST", "/auth/login", { email, password });
+  for (let i = 0; i < 10; i++) assert.equal((await login("user11@test.com", "wrong")).status, 401);
+  assert.equal((await login("USER11@test.com", "secret")).status, 429);
+  assert.equal((await login("user12@test.com", "secret")).status, 200);
+});
+
+test("agents only reach their own leads", async () => {
+  const mine = await t.addLead([[11]]);
+  const other = await t.addLead([[21]]);
+  const past = await t.addLead([[11], [21]]);
+  const note = await t.models.LeadNote.create({ lead_id: mine.id, author_id: 11, body: "original" });
+
+  const list = await t.api(11, "GET", "/leads?limit=100");
+  assert.deepEqual(list.data.leads.map((l) => l.id), [mine.id]);
+  assert.equal(list.data.pagination.total, 1);
+  assert.equal((await t.api(11, "GET", `/leads?assignee_ids=21`)).data.leads.length, 0);
+
+  assert.equal((await t.api(11, "GET", `/leads/${mine.id}`)).data.id, mine.id);
+  assert.equal((await t.api(11, "PUT", `/leads/${mine.id}`, { notes: "called" })).status, 200);
+  for (const lead of [other, past]) {
+    assert.equal((await t.api(11, "GET", `/leads/${lead.id}`)).status, 404);
+    assert.equal((await t.api(11, "PUT", `/leads/${lead.id}`, { first_name: "x" })).status, 404);
+  }
+  assert.equal((await t.api(11, "PUT", `/leads/${mine.id}/notes/${note.id}`, { body: "x" })).status, 403);
+  assert.equal((await t.api(11, "DELETE", `/leads/${mine.id}/notes/${note.id}`)).status, 403);
+  assert.equal((await t.api(11, "DELETE", `/leads/${mine.id}`)).status, 403);
+});
+
+test("managers only reach their own team's leads", async () => {
+  const own = await t.addLead([[12]]);
+  const self = await t.addLead([[10]]);
+  const other = await t.addLead([[21]]);
+  const unassigned = await t.addLead([]);
+  const note = await t.models.LeadNote.create({ lead_id: other.id, author_id: 21, body: "original" });
+
+  const ids = (await t.api(10, "GET", "/leads?limit=100")).data.leads.map((l) => l.id);
+  assert.ok(ids.includes(own.id) && ids.includes(self.id));
+  assert.ok(!ids.includes(other.id) && !ids.includes(unassigned.id));
+  assert.equal((await t.api(10, "GET", "/leads?assignee_ids=21")).data.leads.length, 0);
+  assert.deepEqual((await t.api(10, "GET", "/supports/users/assignees")).data.map((u) => u.id), [10, 11, 12]);
+
+  assert.equal((await t.api(10, "GET", `/leads/${own.id}`)).status, 200);
+  assert.equal((await t.api(10, "GET", `/leads/${other.id}`)).status, 404);
+  assert.equal((await t.api(10, "PUT", `/leads/${other.id}`, { first_name: "x" })).status, 404);
+  assert.equal((await t.api(10, "PUT", `/leads/${other.id}/notes/${note.id}`, { body: "x" })).status, 404);
+  assert.equal((await t.api(10, "DELETE", `/leads/${other.id}/notes/${note.id}`)).status, 404);
+  assert.equal((await t.api(10, "DELETE", `/leads/${other.id}`)).status, 404);
+  assert.equal((await t.api(10, "POST", "/leads/retirement/run")).status, 403);
+
+  const lead_ids = [own.id, other.id];
+  const status = await t.api(10, "POST", "/bulk/status", { lead_ids, status_id: 3 });
+  assert.deepEqual([status.data.updated, status.data.missing], [1, [other.id]]);
+  const assign = await t.api(10, "POST", "/bulk/assign", { lead_ids, assignee_id: 11, overwrite: true });
+  assert.deepEqual([assign.data.updated, assign.data.missing], [1, [other.id]]);
+  const removed = await t.api(10, "DELETE", "/bulk/delete", { lead_ids });
+  assert.deepEqual([removed.data.deleted, removed.data.missing], [1, [other.id]]);
+  assert.equal(await t.models.Lead.count({ where: { id: other.id } }), 1);
+});
+
+test("managers assign to themselves, their team or an admin, and nobody assigns to a leaver", async () => {
+  const lead = await t.addLead([[11]]);
+  const assign = async (as, assignee_id) =>
+    (await t.api(as, "POST", "/bulk/assign", { lead_ids: [lead.id], assignee_id, overwrite: true })).status;
+
+  assert.equal(await assign(10, 21), 403);
+  assert.equal(await assign(10, 20), 403);
+  assert.equal(await assign(10, 12), 200);
+  assert.equal(await assign(10, 10), 200);
+  assert.equal(await assign(10, 2), 200);
+  assert.equal(await t.ownerOf(lead), 2);
+  await t.models.User.create({ id: 31, role_id: 3, full_name: "x", email: "user31@test.com", password_hash: "x", is_active: false });
+  assert.equal(await assign(2, 31), 404);
+});
+
+test("the admin reaches every lead", async () => {
+  const lead = await t.addLead([[21]]);
+  assert.equal((await t.api(2, "GET", `/leads/${lead.id}`)).status, 200);
+  const total = (await t.api(2, "GET", "/leads")).data.pagination.total;
+  assert.equal(total, await t.models.Lead.count());
+});
