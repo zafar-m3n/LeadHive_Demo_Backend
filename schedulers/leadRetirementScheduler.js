@@ -10,6 +10,9 @@ function startLeadRetirementScheduler() {
     return;
   }
 
+  // pm2 numbers its processes from 0: only the first one runs the job
+  if (Number(process.env.NODE_APP_INSTANCE || 0) !== 0) return;
+
   if (!cron.validate(schedule)) {
     console.log(`Invalid lead retirement cron schedule: ${schedule}`.red);
     return;

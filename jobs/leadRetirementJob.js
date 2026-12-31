@@ -145,6 +145,8 @@ async function getEligibleRetirementLeads(cutoffDate, transaction = null) {
     ],
     attributes: ["id", "status_id"],
     transaction,
+    // A second run started at the same time waits here, then finds these leads already retired
+    lock: transaction ? transaction.LOCK.UPDATE : undefined,
   });
 }
 

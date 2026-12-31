@@ -133,7 +133,19 @@ npm run dev     # nodemon, auto-reloads on change
 npm start        # production
 ```
 
-The API listens on `NODE_LEADHIVE_PORT` (defaults to `8080`) and expects a MySQL database matching the schema defined under `models/`.
+The API listens on `NODE_LEADHIVE_PORT` (defaults to `8080`).
+
+### Database
+
+```bash
+# New, empty database
+mysql -u leadhive -p leadhive_db < database/schema.sql
+
+# Create the first admin (asks for a password)
+npm run create-admin -- "Full Name" admin@example.com
+```
+
+An existing database is updated with the files in `database/migrations/`, in order, **before** deploying the version that needs them. Never load `schema.sql` into a database that already holds data.
 
 ---
 
@@ -169,7 +181,8 @@ middlewares/    JWT auth and role-based access control
 jobs/           Lead retirement business logic (preview + run)
 schedulers/     Cron wiring for background jobs
 scripts/        One-off commands (create the first admin)
-config/         Database connection and file-upload configuration
+config/         Database connection
+database/       Schema for a new database, and migrations for an existing one
 utils/          Shared response helpers
 ```
 
