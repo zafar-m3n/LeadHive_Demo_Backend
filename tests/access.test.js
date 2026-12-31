@@ -49,6 +49,22 @@ test("a login works until the account is deactivated or demoted", async () => {
   assert.equal((await t.api(30, "GET", "/leads")).status, 401);
 });
 
+test("passwords need at least 8 characters", async () => {
+  const user = { full_name: "New", email: "new@test.com", role_id: 3 };
+  assert.equal((await t.api(2, "POST", "/users", { ...user, password: "1234567" })).status, 400);
+  const created = await t.api(2, "POST", "/users", { ...user, password: "12345678" });
+  assert.equal(created.status, 201);
+
+  const edit = (body) => t.api(2, "PUT", `/users/${created.data.id}`, body);
+  assert.equal((await edit({ password: "short" })).status, 400);
+  assert.equal((await edit({ password: "", full_name: "Renamed" })).status, 200);
+
+  const change = (new_password) =>
+    t.api(created.data.id, "PATCH", "/auth/password/update", { current_password: "12345678", new_password });
+  assert.equal((await change("short")).status, 400);
+  assert.equal((await change("long enough")).status, 200);
+});
+
 test("too many wrong passwords block that account only", async () => {
   const login = (email, password) => t.api(null, "POST", "/auth/login", { email, password });
   for (let i = 0; i < 10; i++) assert.equal((await login("user11@test.com", "wrong")).status, 401);

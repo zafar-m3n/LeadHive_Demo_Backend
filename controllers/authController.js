@@ -5,6 +5,7 @@ require("dotenv").config();
 const { User, Role } = require("../models");
 const { resSuccess, resError } = require("../utils/responseUtil");
 const { isAllowedFromAddress } = require("../utils/officeIp");
+const { PASSWORD_ERROR, isValidPassword } = require("../utils/password");
 
 const BCRYPT_ROUNDS = parseInt(process.env.NODE_LEADHIVE_BCRYPT_SALT_ROUNDS || "10", 10);
 const JWT_SECRET = process.env.NODE_LEADHIVE_JWT_SECRET;
@@ -87,6 +88,7 @@ const updatePassword = async (req, res) => {
     if (!current_password || !new_password) {
       return resError(res, "Both current_password and new_password are required", 400);
     }
+    if (!isValidPassword(new_password)) return resError(res, PASSWORD_ERROR, 400);
 
     const user = await User.findByPk(req.user.id);
     if (!user) return resError(res, "User not found", 404);

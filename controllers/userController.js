@@ -1,6 +1,7 @@
 const bcrypt = require("bcrypt");
 const { User, Role } = require("../models");
 const { resSuccess, resError } = require("../utils/responseUtil");
+const { PASSWORD_ERROR, isValidPassword } = require("../utils/password");
 
 const BCRYPT_ROUNDS = parseInt(process.env.NODE_LEADHIVE_BCRYPT_SALT_ROUNDS || "10", 10);
 
@@ -17,6 +18,7 @@ const createUser = async (req, res) => {
     if (!full_name || !email || !password || !role_id) {
       return resError(res, "Missing required fields", 400);
     }
+    if (!isValidPassword(password)) return resError(res, PASSWORD_ERROR, 400);
 
     const existing = await User.findOne({ where: { email } });
     if (existing) return resError(res, "Email already in use", 400);
@@ -101,6 +103,7 @@ const updateUser = async (req, res) => {
     if (is_active !== undefined) user.is_active = is_active;
 
     if (password !== undefined && String(password).trim() !== "") {
+      if (!isValidPassword(password)) return resError(res, PASSWORD_ERROR, 400);
       user.password_hash = await bcrypt.hash(password, BCRYPT_ROUNDS);
     }
 

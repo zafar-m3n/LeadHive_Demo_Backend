@@ -5,6 +5,7 @@ const readline = require("readline/promises");
 const bcrypt = require("bcrypt");
 const { sequelize } = require("../config/database");
 const { User, Role } = require("../models");
+const { PASSWORD_ERROR, isValidPassword } = require("../utils/password");
 
 const main = async () => {
   const [full_name, email] = process.argv.slice(2);
@@ -13,7 +14,7 @@ const main = async () => {
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
   const password = await rl.question("Password for the new admin: ");
   rl.close();
-  if (!password.trim()) throw new Error("The password cannot be empty.");
+  if (!isValidPassword(password)) throw new Error(PASSWORD_ERROR);
 
   const role = await Role.findOne({ where: { value: "admin" } });
   if (!role) throw new Error("No admin role found. Load database/schema.sql first.");
