@@ -8,10 +8,10 @@ const {
   LeadAssignment,
   User,
   Role,
-  TeamMember,
-  TeamManager,
 } = require("../models");
 const { resSuccess, resError } = require("../utils/responseUtil");
+const { SALES_LIKE_ROLES, getScopedUserIds } = require("../utils/leadAccess");
+const { findSale } = require("../utils/leadSale");
 
 // Subquery: latest assignment row id per lead
 const LATEST_ASSIGNMENT_IDS = literal(`(SELECT MAX(id) FROM lead_assignments GROUP BY lead_id)`);
@@ -23,8 +23,6 @@ const REPORT_TYPES = {
   DAILY: "daily",
   CUSTOM_RANGE: "custom_range",
 };
-
-const SALES_LIKE_ROLES = ["sales_rep", "retention"];
 
 // =============================
 // Helpers
@@ -192,34 +190,6 @@ function parseReportPeriod(req) {
   throw new Error("report_type must be one of: monthly, daily, custom_range");
 }
 
-/**
- * For a manager, resolve the "team scope":
- *  - self (manager)
- *  - all members of teams they manage
- *
- * Returns array of user_ids (unique).
- */
-const resolveManagerAssignees = async (managerId) => {
-  const tmRows = await TeamManager.findAll({
-    where: { manager_id: managerId },
-    attributes: ["team_id"],
-    raw: true,
-  });
-
-  const teamIds = tmRows.map((row) => row.team_id);
-  if (!teamIds.length) return [managerId];
-
-  const memberRows = await TeamMember.findAll({
-    where: { team_id: { [Op.in]: teamIds } },
-    attributes: ["user_id"],
-    raw: true,
-  });
-
-  const memberIds = memberRows.map((row) => row.user_id);
-
-  return Array.from(new Set([managerId, ...memberIds]));
-};
-
 const resolveScope = async ({ userId, role }) => {
   if (role === "admin") {
     return {
@@ -229,7 +199,7 @@ const resolveScope = async ({ userId, role }) => {
   }
 
   if (role === "manager") {
-    const scopedUserIds = await resolveManagerAssignees(userId);
+    const scopedUserIds = await getScopedUserIds({ id: userId, role });
 
     return {
       scopeType: "team",
@@ -360,7 +330,7 @@ const buildCallStatistics = async ({ agentUsers, notesWhere }) => {
   return { callStatistics, callCountsMap };
 };
 
-const buildCallsBySource = async ({ agentUsers, notesWhere, start, end }) => {
+const buildCallsBySource = async ({ agentUsers, notesWhere }) => {
   if (!agentUsers.length) return [];
 
   const callsBySourceRows = await LeadNote.findAll({
@@ -373,12 +343,6 @@ const buildCallsBySource = async ({ agentUsers, notesWhere, start, end }) => {
       {
         model: Lead,
         attributes: [],
-        where: {
-          updated_at: {
-            [Op.gte]: start,
-            [Op.lte]: end,
-          },
-        },
         include: [
           {
             model: LeadSource,
@@ -399,7 +363,7 @@ const buildCallsBySource = async ({ agentUsers, notesWhere, start, end }) => {
   }));
 };
 
-const buildCallsByCampaign = async ({ agentUsers, notesWhere, start, end }) => {
+const buildCallsByCampaign = async ({ agentUsers, notesWhere }) => {
   if (!agentUsers.length) return [];
 
   const callsByCampaignRows = await LeadNote.findAll({
@@ -412,12 +376,6 @@ const buildCallsByCampaign = async ({ agentUsers, notesWhere, start, end }) => {
       {
         model: Lead,
         attributes: [],
-        where: {
-          updated_at: {
-            [Op.gte]: start,
-            [Op.lte]: end,
-          },
-        },
         include: [
           {
             model: Campaign,
@@ -438,16 +396,7 @@ const buildCallsByCampaign = async ({ agentUsers, notesWhere, start, end }) => {
   }));
 };
 
-const buildSalesFromCalls = async ({
-  convertedStatus,
-  start,
-  end,
-  notesWhere,
-  scopeType,
-  scopedUserIds,
-  userId,
-  selectedAgentIds,
-}) => {
+const buildSalesFromCalls = async ({ convertedStatus, start, end, notesWhere, selectedAgentIds }) => {
   const salesFromCalls = {
     totalCustomers: 0,
     bySource: [],
@@ -474,27 +423,9 @@ const buildSalesFromCalls = async ({
     return { salesFromCalls, conversionsMap };
   }
 
-  const salesWhere = {
-    status_id: convertedStatus.id,
-    updated_at: {
-      [Op.gte]: start,
-      [Op.lte]: end,
-    },
-  };
-
-  const assignmentWhere = {
-    id: { [Op.in]: LATEST_ASSIGNMENT_IDS },
-  };
-
-  if (scopeType === "team" && Array.isArray(scopedUserIds) && scopedUserIds.length) {
-    assignmentWhere.assignee_id = { [Op.in]: scopedUserIds };
-  } else if (scopeType === "self") {
-    assignmentWhere.assignee_id = userId;
-  }
-
   const convertedLeadsRaw = await Lead.findAll({
-    where: salesWhere,
-    attributes: ["id", "source_id", "campaign_id"],
+    where: { status_id: convertedStatus.id, id: { [Op.in]: [...leadIdsWithCallsInPeriod] } },
+    attributes: ["id", "source_id", "campaign_id", "updated_at"],
     include: [
       {
         model: LeadSource,
@@ -507,23 +438,28 @@ const buildSalesFromCalls = async ({
       {
         model: LeadAssignment,
         as: "LeadAssignments",
-        attributes: ["assignee_id"],
-        required: true,
-        where: assignmentWhere,
+        attributes: ["id", "assignee_id", "assigned_by", "assigned_at"],
       },
     ],
   });
 
-  const allowedSelectedAgentIds = new Set(selectedAgentIds);
-
-  const convertedLeads = convertedLeadsRaw.filter((lead) => {
-    if (!leadIdsWithCallsInPeriod.has(Number(lead.id))) return false;
-
-    const latestAssignment = Array.isArray(lead.LeadAssignments) ? lead.LeadAssignments[0] : null;
-    const assigneeId = latestAssignment ? Number(latestAssignment.assignee_id) : null;
-
-    return assigneeId && allowedSelectedAgentIds.has(assigneeId);
+  const allAgents = await User.findAll({
+    include: [{ model: Role, attributes: [], where: { value: { [Op.in]: SALES_LIKE_ROLES } } }],
+    attributes: ["id"],
   });
+
+  const agentIds = new Set(allAgents.map((agent) => agent.id));
+  const allowedSelectedAgentIds = new Set(selectedAgentIds);
+  const convertedLeads = [];
+
+  for (const lead of convertedLeadsRaw) {
+    const sale = findSale(lead.LeadAssignments, agentIds, lead.updated_at);
+
+    if (!sale || !allowedSelectedAgentIds.has(sale.agentId) || sale.date < start || sale.date > end) continue;
+
+    convertedLeads.push(lead);
+    conversionsMap.set(sale.agentId, (conversionsMap.get(sale.agentId) || 0) + 1);
+  }
 
   const bySourceMap = new Map();
   const byCampaignMap = new Map();
@@ -554,14 +490,6 @@ const buildSalesFromCalls = async ({
 
     currentCampaign.count += 1;
     byCampaignMap.set(campaignMapKey, currentCampaign);
-
-    const latestAssignment = Array.isArray(lead.LeadAssignments) ? lead.LeadAssignments[0] : null;
-    const assigneeId = latestAssignment ? Number(latestAssignment.assignee_id) : null;
-
-    if (assigneeId && allowedSelectedAgentIds.has(assigneeId)) {
-      const previous = conversionsMap.get(assigneeId) || 0;
-      conversionsMap.set(assigneeId, previous + 1);
-    }
   }
 
   return {
@@ -908,15 +836,11 @@ const getReports = async (req, res) => {
     const callsBySource = await buildCallsBySource({
       agentUsers: filteredAgentUsers,
       notesWhere,
-      start,
-      end,
     });
 
     const callsByCampaign = await buildCallsByCampaign({
       agentUsers: filteredAgentUsers,
       notesWhere,
-      start,
-      end,
     });
 
     const { salesFromCalls, conversionsMap } = await buildSalesFromCalls({
@@ -924,9 +848,6 @@ const getReports = async (req, res) => {
       start,
       end,
       notesWhere,
-      scopeType,
-      scopedUserIds,
-      userId,
       selectedAgentIds,
     });
 
@@ -980,11 +901,7 @@ const getReports = async (req, res) => {
   }
 };
 
-// Backward-compatible alias if your route still uses getMonthlyReports
-const getMonthlyReports = getReports;
-
 module.exports = {
   getReports,
-  getMonthlyReports,
   getReportAgents,
 };
