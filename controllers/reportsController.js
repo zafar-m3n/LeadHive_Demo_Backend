@@ -12,6 +12,7 @@ const {
 const { resSuccess, resError } = require("../utils/responseUtil");
 const { SALES_LIKE_ROLES, getScopedUserIds } = require("../utils/leadAccess");
 const { findSale } = require("../utils/leadSale");
+const { withInactiveLabel } = require("../utils/userLabel");
 
 // Subquery: latest assignment row id per lead
 const LATEST_ASSIGNMENT_IDS = literal(`(SELECT MAX(id) FROM lead_assignments GROUP BY lead_id)`);
@@ -218,7 +219,7 @@ const resolveScope = async ({ userId, role }) => {
 };
 
 const getAccessibleAgents = async ({ scopeType, scopedUserIds, userId }) => {
-  const agentWhere = { is_active: true };
+  const agentWhere = {};
 
   if (scopeType === "self") {
     agentWhere.id = userId;
@@ -235,11 +236,14 @@ const getAccessibleAgents = async ({ scopeType, scopedUserIds, userId }) => {
         where: { value: { [Op.in]: SALES_LIKE_ROLES } },
       },
     ],
-    attributes: ["id", "full_name", "email"],
-    order: [["full_name", "ASC"]],
+    attributes: ["id", "full_name", "email", "is_active"],
+    order: [
+      ["is_active", "DESC"],
+      ["full_name", "ASC"],
+    ],
   });
 
-  return agentUsers;
+  return agentUsers.map(withInactiveLabel);
 };
 
 const resolveSelectedAgentIds = ({ req, accessibleAgents, role, userId }) => {

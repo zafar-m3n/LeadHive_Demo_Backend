@@ -2,6 +2,23 @@
 const { Team, TeamMember, TeamManager, User } = require("../models");
 const { resSuccess, resError } = require("../utils/responseUtil");
 const { Op } = require("sequelize");
+const { sequelize } = require("../config/database");
+
+// Replaces a team's managers or members, keeping only active users
+const setTeamUsers = async (Model, userKey, team_id, userIds, transaction) => {
+  await Model.destroy({ where: { team_id }, transaction });
+
+  const users = await User.findAll({
+    where: { id: { [Op.in]: userIds }, is_active: true },
+    attributes: ["id"],
+    transaction,
+  });
+
+  await Model.bulkCreate(
+    users.map((u) => ({ team_id, [userKey]: u.id })),
+    { transaction },
+  );
+};
 
 /**
  * Create a new team (with managers and members)
@@ -15,40 +32,12 @@ const createTeam = async (req, res) => {
       return resError(res, "Team name and at least one manager are required", 400);
     }
 
-    // Create team
-    const team = await Team.create({ name });
-
-    // Add managers via TeamManager
-    if (manager_ids.length > 0) {
-      const validManagers = await User.findAll({
-        where: { id: { [Op.in]: manager_ids }, is_active: true },
-        attributes: ["id"],
-      });
-
-      const bulkManagers = validManagers.map((u) => ({
-        team_id: team.id,
-        manager_id: u.id,
-      }));
-      if (bulkManagers.length > 0) {
-        await TeamManager.bulkCreate(bulkManagers);
-      }
-    }
-
-    // Add members via TeamMember
-    if (Array.isArray(members) && members.length > 0) {
-      const validMembers = await User.findAll({
-        where: { id: { [Op.in]: members }, is_active: true },
-        attributes: ["id"],
-      });
-
-      const bulkMembers = validMembers.map((u) => ({
-        team_id: team.id,
-        user_id: u.id,
-      }));
-      if (bulkMembers.length > 0) {
-        await TeamMember.bulkCreate(bulkMembers);
-      }
-    }
+    const team = await sequelize.transaction(async (transaction) => {
+      const created = await Team.create({ name }, { transaction });
+      await setTeamUsers(TeamManager, "manager_id", created.id, manager_ids, transaction);
+      await setTeamUsers(TeamMember, "user_id", created.id, Array.isArray(members) ? members : [], transaction);
+      return created;
+    });
 
     // Fetch created team with relations (using aliases)
     const created = await Team.findByPk(team.id, {
@@ -174,50 +163,15 @@ const updateTeam = async (req, res) => {
     const team = await Team.findByPk(id);
     if (!team) return resError(res, "Team not found", 404);
 
-    if (name !== undefined) {
-      team.name = name;
-      await team.save();
-    }
-
-    // Replace all managers if manager_ids provided
-    if (Array.isArray(manager_ids)) {
-      await TeamManager.destroy({ where: { team_id: id } });
-
-      if (manager_ids.length > 0) {
-        const validManagers = await User.findAll({
-          where: { id: { [Op.in]: manager_ids }, is_active: true },
-          attributes: ["id"],
-        });
-
-        const bulkManagers = validManagers.map((u) => ({
-          team_id: id,
-          manager_id: u.id,
-        }));
-        if (bulkManagers.length > 0) {
-          await TeamManager.bulkCreate(bulkManagers);
-        }
+    await sequelize.transaction(async (transaction) => {
+      if (name !== undefined) {
+        team.name = name;
+        await team.save({ transaction });
       }
-    }
 
-    // Replace all members if members provided
-    if (Array.isArray(members)) {
-      await TeamMember.destroy({ where: { team_id: id } });
-
-      if (members.length > 0) {
-        const validUsers = await User.findAll({
-          where: { id: { [Op.in]: members }, is_active: true },
-          attributes: ["id"],
-        });
-
-        const bulkMembers = validUsers.map((u) => ({
-          team_id: id,
-          user_id: u.id,
-        }));
-        if (bulkMembers.length > 0) {
-          await TeamMember.bulkCreate(bulkMembers);
-        }
-      }
-    }
+      if (Array.isArray(manager_ids)) await setTeamUsers(TeamManager, "manager_id", id, manager_ids, transaction);
+      if (Array.isArray(members)) await setTeamUsers(TeamMember, "user_id", id, members, transaction);
+    });
 
     const updated = await Team.findByPk(id, {
       include: [
@@ -255,9 +209,11 @@ const deleteTeam = async (req, res) => {
     const team = await Team.findByPk(id);
     if (!team) return resError(res, "Team not found", 404);
 
-    await TeamMember.destroy({ where: { team_id: id } });
-    await TeamManager.destroy({ where: { team_id: id } });
-    await team.destroy();
+    await sequelize.transaction(async (transaction) => {
+      await TeamMember.destroy({ where: { team_id: id }, transaction });
+      await TeamManager.destroy({ where: { team_id: id }, transaction });
+      await team.destroy({ transaction });
+    });
 
     return resSuccess(res, { message: "Team deleted successfully" });
   } catch (err) {

@@ -1,6 +1,7 @@
 const { Role, LeadStatus, LeadSource, Campaign, User, Team, TeamMember, TeamManager } = require("../models");
 const { resSuccess, resError } = require("../utils/responseUtil");
 const { getScopedUserIds } = require("../utils/leadAccess");
+const { withInactiveLabel } = require("../utils/userLabel");
 const { Op } = require("sequelize");
 
 // ==============================
@@ -249,15 +250,16 @@ const getAssignees = async (req, res) => {
     const scopedUserIds = await getScopedUserIds(req.user);
 
     const users = await User.findAll({
-      where: { is_active: true, id: { [Op.ne]: 1, ...(scopedUserIds && { [Op.in]: scopedUserIds }) } },
-      attributes: ["id", "full_name", "email"],
+      where: { id: { [Op.ne]: 1, ...(scopedUserIds && { [Op.in]: scopedUserIds }) } },
+      attributes: ["id", "full_name", "email", "is_active"],
       order: [
+        ["is_active", "DESC"],
         ["full_name", "ASC"],
         ["id", "ASC"],
       ],
     });
 
-    return resSuccess(res, users);
+    return resSuccess(res, users.map(withInactiveLabel));
   } catch (err) {
     console.error("Error fetching assignees:", err);
     return resError(res, "Server error fetching assignees.");

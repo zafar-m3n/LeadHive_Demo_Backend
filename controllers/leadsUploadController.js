@@ -1,6 +1,7 @@
-const { Op, fn, col, where } = require("sequelize");
+const { Op } = require("sequelize");
 const validator = require("validator");
 const { Lead, LeadStatus, LeadSource, Campaign, LeadAssignment, LeadNote } = require("../models");
+const { phoneDigits } = require("../utils/leadContact");
 
 const BATCH_SIZE = 300;
 
@@ -20,8 +21,6 @@ const toSnakeValue = (label, maxLength = 40) => {
     .replace(/^_+|_+$/g, "")
     .slice(0, maxLength);
 };
-
-const normalizePhoneDigits = (p) => (p ? String(p) : "").replace(/\D+/g, "").slice(0, 32);
 
 const chunkArray = (arr, size) => {
   const chunks = [];
@@ -190,7 +189,7 @@ const importLeads = async (req, res) => {
       if (email === "") email = null;
 
       const phoneRaw = sanitizeStr(r.phone) || null;
-      const phoneNorm = phoneRaw ? normalizePhoneDigits(phoneRaw) : null;
+      const phoneNorm = phoneDigits(phoneRaw) || null;
 
       const isEmptyRow =
         !firstName &&
@@ -312,8 +311,7 @@ const importLeads = async (req, res) => {
         }
 
         if (phoneNorms.length) {
-          const normalizedDbPhone = fn("REGEXP_REPLACE", col("phone"), "[^0-9]", "");
-          whereClauses.push(where(normalizedDbPhone, { [Op.in]: phoneNorms }));
+          whereClauses.push({ phone_digits: { [Op.in]: phoneNorms } });
         }
 
         const existing = whereClauses.length
@@ -331,7 +329,7 @@ const importLeads = async (req, res) => {
             .map((e) => String(e).toLowerCase()),
         );
 
-        const existingPhoneNorms = new Set(existing.map((e) => normalizePhoneDigits(e.phone)).filter(Boolean));
+        const existingPhoneNorms = new Set(existing.map((e) => phoneDigits(e.phone)).filter(Boolean));
 
         const toInsert = [];
 
@@ -392,7 +390,15 @@ const importLeads = async (req, res) => {
         createdLeads.push(...batchCreatedLeads);
       } catch (err) {
         await batchTransaction.rollback();
-        throw err;
+        if (createdLeads.length === 0) throw err;
+
+        // Earlier batches are already saved, so say so instead of just "failed"
+        console.error("Import Error:", err);
+        return res.status(500).json({
+          success: false,
+          error: `The import stopped because of an error, but ${createdLeads.length} leads were already saved. Import the same file again: the saved leads are skipped as duplicates.`,
+          details: { notes },
+        });
       }
     }
 
@@ -413,7 +419,6 @@ const importLeads = async (req, res) => {
         duplicates_or_skipped: notes.length,
       },
       notes,
-      data: createdLeads,
     });
   } catch (err) {
     console.error("Import Error:", err);

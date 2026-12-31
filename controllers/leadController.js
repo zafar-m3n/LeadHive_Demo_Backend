@@ -9,6 +9,7 @@ const {
   findScopedLead,
   handOverToAdmin,
 } = require("../utils/leadAccess");
+const { blankToNull, cleanEmail, phoneDigits, findDuplicateLead } = require("../utils/leadContact");
 
 const LATEST_ASSIGNMENT_IDS = literal(`(SELECT MAX(id) FROM lead_assignments GROUP BY lead_id)`);
 
@@ -17,8 +18,6 @@ const LAST_CONTACTED_AT = literal(`(
   FROM lead_notes ln
   WHERE ln.lead_id = \`Lead\`.\`id\`
 )`);
-
-const normalizePhoneDigits = (p) => (p ? String(p) : "").replace(/\D+/g, "").slice(0, 32);
 
 const buildLatestAssignmentInclude = (assigneeIds = [], assignedFrom = null, assignedTo = null) => {
   const where = { id: { [Op.in]: LATEST_ASSIGNMENT_IDS } };
@@ -60,36 +59,8 @@ const createLead = async (req, res) => {
       return resError(res, "status_id is required", 400);
     }
 
-    const cleanEmail = typeof email === "string" && email.trim() === "" ? null : email;
-    const cleanPhone = typeof phone === "string" && phone.trim() === "" ? null : phone;
-    const cleanCompany = typeof company === "string" && company.trim() === "" ? null : company;
-    const cleanCountry = typeof country === "string" && country.trim() === "" ? null : country;
-
-    const emailNormalized = cleanEmail ? String(cleanEmail).trim().toLowerCase() : null;
-    const phoneNorm = cleanPhone ? normalizePhoneDigits(cleanPhone) : null;
-
-    const whereClauses = [];
-
-    if (emailNormalized) {
-      whereClauses.push({ email: emailNormalized });
-    }
-
-    if (phoneNorm) {
-      const normalizedDbPhone = sequelize.fn("REGEXP_REPLACE", sequelize.col("phone"), "[^0-9]", "");
-
-      whereClauses.push(sequelize.where(normalizedDbPhone, phoneNorm));
-    }
-
-    let existingLead = null;
-
-    if (whereClauses.length > 0) {
-      existingLead = await Lead.findOne({
-        where: {
-          [Op.or]: whereClauses,
-        },
-        transaction: t,
-      });
-    }
+    const leadEmail = cleanEmail(email);
+    const existingLead = await findDuplicateLead({ email: leadEmail, phone }, t);
 
     if (existingLead) {
       await t.rollback();
@@ -100,10 +71,10 @@ const createLead = async (req, res) => {
       {
         first_name,
         last_name,
-        company: cleanCompany,
-        email: emailNormalized,
-        phone: cleanPhone,
-        country: cleanCountry,
+        company: blankToNull(company),
+        email: leadEmail,
+        phone: blankToNull(phone),
+        country: blankToNull(country),
         status_id,
         source_id,
         campaign_id,
@@ -465,12 +436,27 @@ const updateLead = async (req, res) => {
 
     if (first_name !== undefined) lead.first_name = first_name;
     if (last_name !== undefined) lead.last_name = last_name;
-    if (company !== undefined) lead.company = company;
-    if (email !== undefined) lead.email = email;
-    if (phone !== undefined) lead.phone = phone;
-    if (country !== undefined) lead.country = country;
+    if (company !== undefined) lead.company = blankToNull(company);
+    if (email !== undefined) lead.email = cleanEmail(email);
+    if (phone !== undefined) lead.phone = blankToNull(phone);
+    if (country !== undefined) lead.country = blankToNull(country);
     if (source_id !== undefined) lead.source_id = source_id;
     if (campaign_id !== undefined) lead.campaign_id = campaign_id;
+
+    // Only new contact details are checked, so older duplicates can still be edited
+    const duplicate = await findDuplicateLead(
+      {
+        email: lead.changed("email") && lead.email,
+        phone: phoneDigits(lead.phone) !== phoneDigits(lead.previous("phone")) && lead.phone,
+        excludeId: lead.id,
+      },
+      t,
+    );
+
+    if (duplicate) {
+      await t.rollback();
+      return resError(res, "Lead with same email or phone already exists", 409);
+    }
 
     let parsedNoteDateTime = null;
 
