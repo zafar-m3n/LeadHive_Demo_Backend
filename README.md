@@ -27,6 +27,7 @@ It's a REST API: role-aware, transaction-safe on every multi-step write, and bui
 - No public sign-up: admins create every account. Passwords are hashed via bcrypt before they ever touch the database.
 - Repeated failed logins are blocked for 15 minutes.
 - A four-tier role system (**Admin**, **Manager**, **Sales Rep**, **Retention Agent**), enforced on every route via role-based middleware — not just hidden in the frontend.
+- An office-network gate: everyone except admins can only log in and work from the office IP, so field access to the CRM is locked down without a VPN.
 - Authenticated profile lookup and self-service password changes.
 
 ### 🧾 Lead Management
@@ -166,6 +167,7 @@ It is updated with the files in `database/migrations/`, in order, **before** dep
 | `NODE_LEADHIVE_JWT_SECRET` | yes | Signs and verifies auth tokens. |
 | `NODE_LEADHIVE_BCRYPT_SALT_ROUNDS` | no | Bcrypt cost factor. Defaults to `10`. |
 | `NODE_LEADHIVE_FRONTEND_URL` | yes | Allowed CORS origin for the frontend app. |
+| `NODE_LEADHIVE_OFFICE_STATIC_IP` | yes | The office's public IP address. Everyone except admins can only log in and work from it. If it is empty, only admins get in. |
 | `NODE_LEADHIVE_RETIREMENT_ENABLED` | no | Set to `true` to start the retirement cron job. |
 | `NODE_LEADHIVE_RETIREMENT_CRON` | no | Cron expression for retirement runs. Defaults to `0 8 * * *` (daily, 8am). |
 | `NODE_LEADHIVE_RETIREMENT_DAYS` | no | Inactivity window, in days, before a lead is eligible for retirement. Defaults to `14`. |

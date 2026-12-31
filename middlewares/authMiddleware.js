@@ -2,6 +2,7 @@ const jwt = require("jsonwebtoken");
 require("dotenv").config();
 
 const { User, Role } = require("../models");
+const { isAllowedFromAddress } = require("../utils/officeIp");
 
 const authMiddleware = async (req, res, next) => {
   const authHeader = req.headers["authorization"];
@@ -45,6 +46,13 @@ const authMiddleware = async (req, res, next) => {
     return res.status(500).json({
       success: false,
       error: "Internal server error",
+    });
+  }
+
+  if (!isAllowedFromAddress(req.user.role, req)) {
+    return res.status(403).json({
+      success: false,
+      error: "Unauthorized agent access.",
     });
   }
 

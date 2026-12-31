@@ -5,11 +5,14 @@ const path = require("path");
 const { Sequelize } = require("sequelize");
 require("dotenv").config({ quiet: true });
 
+const OFFICE_IP = "203.0.113.10";
+
 const startApp = async (name) => {
   const database = `leadhive_test_${name}`;
   process.env.NODE_LEADHIVE_MYSQL_DATABASE = database;
   process.env.NODE_LEADHIVE_JWT_SECRET = "test-secret";
   process.env.NODE_LEADHIVE_BCRYPT_SALT_ROUNDS = "4";
+  process.env.NODE_LEADHIVE_OFFICE_STATIC_IP = OFFICE_IP;
   process.env.NODE_LEADHIVE_RETIREMENT_REASSIGN_EMAIL = "admin@test.com";
   process.env.NODE_LEADHIVE_RETIREMENT_DAYS = "14";
 
@@ -43,12 +46,13 @@ const startApp = async (name) => {
     await models.TeamMember.bulkCreate(members.map((user_id) => ({ team_id: id, user_id })));
   }
 
-  // Sends a request as the given user id (null = not logged in)
-  const api = async (as, method, url, body) => {
+  // Sends a request as the given user id (null = not logged in), with the address header Apache would add
+  const api = async (as, method, url, body, from = OFFICE_IP) => {
     const res = await fetch(`http://127.0.0.1:${http.address().port}/api/v1${url}`, {
       method,
       headers: {
         "Content-Type": "application/json",
+        "X-Forwarded-For": from,
         ...(as && { Authorization: `Bearer ${jwt.sign({ id: as }, "test-secret")}` }),
       },
       body: body && JSON.stringify(body),
@@ -79,4 +83,4 @@ const startApp = async (name) => {
   return { api, addLead, ownerOf, models, stop };
 };
 
-module.exports = { startApp };
+module.exports = { startApp, OFFICE_IP };

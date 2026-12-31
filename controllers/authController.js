@@ -4,6 +4,7 @@ require("dotenv").config();
 
 const { User, Role } = require("../models");
 const { resSuccess, resError } = require("../utils/responseUtil");
+const { isAllowedFromAddress } = require("../utils/officeIp");
 
 const BCRYPT_ROUNDS = parseInt(process.env.NODE_LEADHIVE_BCRYPT_SALT_ROUNDS || "10", 10);
 const JWT_SECRET = process.env.NODE_LEADHIVE_JWT_SECRET;
@@ -50,6 +51,10 @@ const login = async (req, res) => {
 
     const isMatch = await bcrypt.compare(password, user.password_hash);
     if (!isMatch) return resError(res, "Invalid credentials", 401);
+
+    if (!isAllowedFromAddress(user.Role?.value, req)) {
+      return resError(res, "Unauthorized agent access", 403);
+    }
 
     const token = generateToken(user);
 

@@ -1,6 +1,6 @@
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
-const { startApp } = require("./setup");
+const { startApp, OFFICE_IP } = require("./setup");
 
 let t;
 before(async () => (t = await startApp("access")));
@@ -12,7 +12,31 @@ test("nobody can sign themselves up", async () => {
   assert.equal(await t.models.User.count({ where: { email: "x@test.com" } }), 0);
 });
 
-test("everyone can log in from any address, until the account is deactivated or demoted", async () => {
+test("everyone except admins can only log in and work from the office", async () => {
+  const HOME = "198.51.100.7";
+  const tryFrom = async (id, email, from) => [
+    (await t.api(null, "POST", "/auth/login", { email, password: "secret" }, from)).status,
+    (await t.api(id, "GET", "/leads", undefined, from)).status,
+  ];
+  const agent = [12, "user12@test.com"];
+  const admin = [2, "admin@test.com"];
+
+  assert.deepEqual(await tryFrom(...agent, OFFICE_IP), [200, 200]);
+  assert.deepEqual(await tryFrom(...agent, HOME), [403, 403]);
+  assert.deepEqual(await tryFrom(10, "user10@test.com", HOME), [403, 403]);
+  assert.deepEqual(await tryFrom(...admin, HOME), [200, 200]);
+
+  // Somebody at home who makes up the header: Apache adds their real address at the end
+  assert.deepEqual(await tryFrom(...agent, `${OFFICE_IP}, ${HOME}`), [403, 403]);
+
+  // Without the setting only admins get in
+  process.env.NODE_LEADHIVE_OFFICE_STATIC_IP = "";
+  assert.deepEqual(await tryFrom(...agent, OFFICE_IP), [403, 403]);
+  assert.deepEqual(await tryFrom(...admin, HOME), [200, 200]);
+  process.env.NODE_LEADHIVE_OFFICE_STATIC_IP = OFFICE_IP;
+});
+
+test("a login works until the account is deactivated or demoted", async () => {
   const login = await t.api(null, "POST", "/auth/login", { email: "user21@test.com", password: "secret" });
   assert.equal(login.status, 200);
   assert.equal(login.data.user.role.value, "sales_rep");
