@@ -35,33 +35,6 @@ const sanitizeUser = (user) => {
   return plain;
 };
 
-const register = async (req, res) => {
-  try {
-    const { full_name, email, password, role_id } = req.body;
-
-    if (!full_name || !email || !password || !role_id) {
-      return resError(res, "Missing required fields", 400);
-    }
-
-    const existing = await User.findOne({ where: { email } });
-    if (existing) return resError(res, "Email already in use", 400);
-
-    const password_hash = await bcrypt.hash(password, BCRYPT_ROUNDS);
-
-    await User.create({
-      full_name,
-      email,
-      password_hash,
-      role_id,
-    });
-
-    return resSuccess(res, { message: "User registered successfully. Please log in." }, 201);
-  } catch (err) {
-    console.error("Register Error:", err);
-    return resError(res, "Internal server error", 500);
-  }
-};
-
 const login = async (req, res) => {
   try {
     const { email, password } = req.body;
@@ -128,7 +101,6 @@ const updatePassword = async (req, res) => {
 };
 
 module.exports = {
-  register,
   login,
   getProfile,
   updatePassword,

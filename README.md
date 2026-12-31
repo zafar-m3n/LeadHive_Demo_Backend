@@ -23,8 +23,9 @@ It's a REST API: role-aware, transaction-safe on every multi-step write, and bui
 
 ### 🔐 Authentication & Access Control
 
-- JWT-based login/session handling — stateless, no server-side session store to manage.
-- Self-service registration and login, with passwords hashed via bcrypt before they ever touch the database.
+- JWT-based login, with the account's status and role checked on every request — deactivating or demoting someone takes effect immediately.
+- No public sign-up: admins create every account. Passwords are hashed via bcrypt before they ever touch the database.
+- Repeated failed logins are blocked for 15 minutes.
 - A four-tier role system (**Admin**, **Manager**, **Sales Rep**, **Retention Agent**), enforced on every route via role-based middleware — not just hidden in the frontend.
 - Authenticated profile lookup and self-service password changes.
 
@@ -159,12 +160,15 @@ The API listens on `NODE_LEADHIVE_PORT` (defaults to `8080`) and expects a MySQL
 ## Project Structure
 
 ```
+app.js          Express app: middleware and routes
+index.js        Entry point: database connection, server start, scheduler
 controllers/    Request handlers — one file per feature area
 routes/         Express routers, mounted under /api/v1 in index.js
 models/         Sequelize models, with associations centralized in models/index.js
 middlewares/    JWT auth and role-based access control
 jobs/           Lead retirement business logic (preview + run)
 schedulers/     Cron wiring for background jobs
+scripts/        One-off commands (create the first admin)
 config/         Database connection and file-upload configuration
 utils/          Shared response helpers
 ```
@@ -177,7 +181,7 @@ All endpoints are mounted under `/api/v1` and require a `Bearer` JWT unless mark
 
 | Prefix | Covers |
 |---|---|
-| `/auth` | Register *(public)*, login *(public)*, profile, password change |
+| `/auth` | Login *(public)*, profile, password change |
 | `/users` | Admin user management |
 | `/teams` | Team CRUD and membership |
 | `/leads` | Lead CRUD, assignment, notes |
