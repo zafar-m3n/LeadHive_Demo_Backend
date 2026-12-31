@@ -12,6 +12,9 @@ const toSnakeValue = (label, maxLength = 40) => {
     .slice(0, maxLength);
 };
 
+// The code looks these statuses up by value, so they cannot be deleted
+const BUILT_IN_STATUSES = ["new", "assigned", "registered", "converted", "retired"];
+
 const parsePaging = (req) => {
   const page = Math.max(1, parseInt(req.query.page || "1", 10));
   const pageSize = Math.max(1, Math.min(100, parseInt(req.query.pageSize || "20", 10)));
@@ -247,7 +250,7 @@ const createLeadStatus = async (req, res) => {
 /**
  * PUT /api/v1/admin/lead-statuses/:id
  * Body: { label }
- * - value is regenerated from label
+ * - only the label changes: the value is what the rest of the system relies on
  */
 const updateLeadStatus = async (req, res) => {
   try {
@@ -258,19 +261,15 @@ const updateLeadStatus = async (req, res) => {
     const label = req.body?.label ? String(req.body.label).trim() : "";
     if (!label) return res.status(400).json({ success: false, error: "Label is required." });
 
-    const value = toSnakeValue(label);
-    if (!value) return res.status(400).json({ success: false, error: "Invalid label." });
-
     const conflict = await LeadStatus.findOne({
-      where: { value, id: { [Op.ne]: id } },
+      where: { label, id: { [Op.ne]: id } },
       attributes: ["id"],
     });
     if (conflict) {
-      return res.status(409).json({ success: false, error: "Another lead status with this label/value exists." });
+      return res.status(409).json({ success: false, error: "Another lead status with this label exists." });
     }
 
     item.label = label.slice(0, 80);
-    item.value = value;
     await item.save();
 
     return res.json({ success: true, data: item });
@@ -282,13 +281,17 @@ const updateLeadStatus = async (req, res) => {
 
 /**
  * DELETE /api/v1/admin/lead-statuses/:id
- * - Blocks delete if any Lead uses this status (409)
+ * - Blocks delete of built-in statuses, and if any Lead uses this status (409)
  */
 const deleteLeadStatus = async (req, res) => {
   try {
     const id = req.params.id;
     const item = await LeadStatus.findByPk(id);
     if (!item) return res.status(404).json({ success: false, error: "Lead status not found." });
+
+    if (BUILT_IN_STATUSES.includes(item.value)) {
+      return res.status(409).json({ success: false, error: "Cannot delete: the system needs this status." });
+    }
 
     const inUse = await Lead.count({ where: { status_id: id } });
     if (inUse > 0) {
