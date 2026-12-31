@@ -44,8 +44,8 @@ const leadScope = async (user, transaction) => {
 const findScopedLead = async (user, leadId, options = {}) =>
   Lead.findOne({ ...options, where: { [Op.and]: [{ id: leadId }, await leadScope(user, options.transaction)] } });
 
-// Marking a lead with one of these statuses hands it to the admin.
-const HAND_OVER_STATUSES = ["converted", "invalid_number"];
+// Marking a lead with this status ("Sales Done") hands it to the admin. All others stay with their owner.
+const HAND_OVER_STATUS = "converted";
 const HAND_OVER_ERROR = "The admin account that receives finished leads was not found. Check NODE_LEADHIVE_RETIREMENT_REASSIGN_EMAIL.";
 
 const handOverToAdmin = async (leadIds, actorId, transaction) => {
@@ -67,7 +67,7 @@ const handOverToAdmin = async (leadIds, actorId, transaction) => {
 
 module.exports = {
   SALES_LIKE_ROLES,
-  HAND_OVER_STATUSES,
+  HAND_OVER_STATUS,
   HAND_OVER_ERROR,
   getScopedUserIds,
   leadIdsHeldBy,

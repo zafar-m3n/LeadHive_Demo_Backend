@@ -13,7 +13,7 @@ const { sequelize } = require("../config/database");
 const { resSuccess, resError } = require("../utils/responseUtil");
 const {
   SALES_LIKE_ROLES,
-  HAND_OVER_STATUSES,
+  HAND_OVER_STATUS,
   HAND_OVER_ERROR,
   getScopedUserIds,
   leadScope,
@@ -420,7 +420,7 @@ const bulkUpdateStatus = async (req, res) => {
       );
       updated = count;
 
-      if (HAND_OVER_STATUSES.includes(status.value) && !(await handOverToAdmin(idsToUpdate, actorId, t))) {
+      if (status.value === HAND_OVER_STATUS && !(await handOverToAdmin(idsToUpdate, actorId, t))) {
         await t.rollback();
         return resError(res, HAND_OVER_ERROR, 500);
       }

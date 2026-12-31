@@ -3,7 +3,7 @@ const { Lead, LeadStatus, LeadSource, Campaign, User, LeadAssignment, LeadNote }
 const { sequelize } = require("../config/database");
 const { resSuccess, resError } = require("../utils/responseUtil");
 const {
-  HAND_OVER_STATUSES,
+  HAND_OVER_STATUS,
   HAND_OVER_ERROR,
   leadScope,
   findScopedLead,
@@ -433,7 +433,7 @@ const updateLead = async (req, res) => {
       }
 
       // Only when the status changes: editing a lead that was already sold must not move it again.
-      shouldHandOver = nextStatus.id !== lead.status_id && HAND_OVER_STATUSES.includes(nextStatus.value);
+      shouldHandOver = nextStatus.id !== lead.status_id && nextStatus.value === HAND_OVER_STATUS;
     }
 
     if (first_name !== undefined) lead.first_name = first_name;

@@ -15,6 +15,15 @@ test("assigning a new lead marks it as assigned", async () => {
   assert.equal(await statusOf(lead), 13);
 });
 
+test("a wrong number stays with the agent", async () => {
+  const lead = await t.addLead([[11]]);
+  assert.equal((await t.api(11, "PUT", `/leads/${lead.id}`, { status_id: 7 })).status, 200);
+  assert.equal(await t.ownerOf(lead), 11);
+  await t.api(2, "POST", "/bulk/status", { lead_ids: [lead.id], status_id: 7 });
+  assert.equal(await t.ownerOf(lead), 11);
+  assert.equal(await statusOf(lead), 7);
+});
+
 test("contact details can be cleared but not duplicated", async () => {
   const a = await t.addLead([], { email: "a@test.com", phone: "+94 77 123 4567" });
   const b = await t.addLead([], { email: "b@test.com", phone: "+94 71 000 0000" });
