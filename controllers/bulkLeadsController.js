@@ -272,34 +272,23 @@ const bulkAssign = async (req, res) => {
  * GET /api/v1/leads/assignable-targets
  * Return only valid targets for the actor:
  *  - admin: active users
- *  - manager: active sales reps/retention agents in any of their managed teams
+ *  - manager: themselves, their active team members and the admins
  */
 const getAssignableTargets = async (req, res) => {
   try {
-    const role = req.user?.role;
+    const scopedUserIds = await getScopedUserIds(req.user);
+    const targets = await User.findAll({
+      where: {
+        is_active: true,
+        id: { [Op.ne]: 1 },
+        ...(scopedUserIds && { [Op.or]: [{ id: scopedUserIds }, { "$Role.value$": "admin" }] }),
+      },
+      include: [{ model: Role, attributes: [] }],
+      attributes: ["id", "full_name", "email"],
+      order: [["full_name", "ASC"]],
+    });
 
-    if (role === "admin") {
-      const users = await User.findAll({
-        where: { is_active: true, id: { [Op.ne]: 1 } },
-        include: [{ model: Role, attributes: [] }],
-        attributes: ["id", "full_name", "email"],
-        order: [["full_name", "ASC"]],
-      });
-      return resSuccess(res, { role: "admin", targets: users });
-    }
-
-    if (role === "manager") {
-      const reps = await User.findAll({
-        where: { is_active: true, id: { [Op.ne]: 1, [Op.in]: await getScopedUserIds(req.user) } },
-        include: [{ model: Role, where: { value: { [Op.in]: SALES_LIKE_ROLES } }, attributes: [] }],
-        attributes: ["id", "full_name", "email"],
-        order: [["full_name", "ASC"]],
-      });
-
-      return resSuccess(res, { role: "manager", targets: reps });
-    }
-
-    return resError(res, "Forbidden.", 403);
+    return resSuccess(res, { role: req.user.role, targets });
   } catch (err) {
     console.error("getAssignableTargets Error:", err);
     return resError(res, "Failed to load assignable targets.", 500);

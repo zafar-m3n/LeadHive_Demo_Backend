@@ -9,7 +9,7 @@ const {
   findScopedLead,
   handOverToAdmin,
 } = require("../utils/leadAccess");
-const { blankToNull, cleanEmail, phoneDigits, findDuplicateLead } = require("../utils/leadContact");
+const { blankToNull, cleanEmail, cleanPhone, phoneDigits, findDuplicateLead } = require("../utils/leadContact");
 
 const LATEST_ASSIGNMENT_IDS = literal(`(SELECT MAX(id) FROM lead_assignments GROUP BY lead_id)`);
 
@@ -60,7 +60,8 @@ const createLead = async (req, res) => {
     }
 
     const leadEmail = cleanEmail(email);
-    const existingLead = await findDuplicateLead({ email: leadEmail, phone }, t);
+    const leadPhone = cleanPhone(phone);
+    const existingLead = await findDuplicateLead({ email: leadEmail, phone: leadPhone }, t);
 
     if (existingLead) {
       await t.rollback();
@@ -73,7 +74,7 @@ const createLead = async (req, res) => {
         last_name,
         company: blankToNull(company),
         email: leadEmail,
-        phone: blankToNull(phone),
+        phone: leadPhone,
         country: blankToNull(country),
         status_id,
         source_id,
@@ -439,7 +440,7 @@ const updateLead = async (req, res) => {
     if (last_name !== undefined) lead.last_name = last_name;
     if (company !== undefined) lead.company = blankToNull(company);
     if (email !== undefined) lead.email = cleanEmail(email);
-    if (phone !== undefined) lead.phone = blankToNull(phone);
+    if (phone !== undefined) lead.phone = cleanPhone(phone);
     if (country !== undefined) lead.country = blankToNull(country);
     if (source_id !== undefined) lead.source_id = source_id;
     if (campaign_id !== undefined) lead.campaign_id = campaign_id;

@@ -7,7 +7,6 @@ const {
   getManagers,
   getUnassignedSalesReps,
   getUnassignedManagers,
-  getAssignableUsersForManager,
   getMyManager,
   getAssignees,
 } = require("../controllers/supportingController");
@@ -56,9 +55,6 @@ router.get("/users/sales/unassigned", authMiddleware, roleMiddleware(["admin", "
 
 // ✅ Get unassigned active managers (Admin only)
 router.get("/users/managers/unassigned", authMiddleware, roleMiddleware(["admin"]), getUnassignedManagers);
-
-// ✅ Get assignable users for a manager (Admin and Manager only)
-router.get("/users/assignable", authMiddleware, roleMiddleware(["admin", "manager"]), getAssignableUsersForManager);
 
 // ✅ Get my manager (for any user)
 router.get("/users/manager", authMiddleware, getMyManager);

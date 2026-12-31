@@ -8,6 +8,9 @@ const cleanEmail = (value) => (blankToNull(value) ? String(value).trim().toLower
 // Same rule as the phone_digits column in the leads table
 const phoneDigits = (phone) => String(phone || "").replace(/\D+/g, "").slice(0, 32);
 
+// The phone field sends just the country code when it is left empty: that is not a phone number
+const cleanPhone = (phone) => (phoneDigits(phone).length < 5 ? null : phone);
+
 // Another lead with the same email or phone number, if there is one
 const findDuplicateLead = async ({ email, phone, excludeId }, transaction) => {
   const matches = [];
@@ -22,4 +25,4 @@ const findDuplicateLead = async ({ email, phone, excludeId }, transaction) => {
   });
 };
 
-module.exports = { blankToNull, cleanEmail, phoneDigits, findDuplicateLead };
+module.exports = { blankToNull, cleanEmail, cleanPhone, phoneDigits, findDuplicateLead };

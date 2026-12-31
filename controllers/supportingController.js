@@ -127,69 +127,6 @@ const getUnassignedManagers = async (req, res) => {
   }
 };
 
-// ✅ Get assignees visible to a manager:
-const getAssignableUsersForManager = async (req, res) => {
-  try {
-    const managedTeams = await Team.findAll({
-      attributes: ["id"],
-      include: [
-        {
-          model: User,
-          as: "managers",
-          attributes: [],
-          through: { attributes: [] },
-          where: { id: req.user.id },
-          required: true,
-        },
-      ],
-    });
-
-    const teamIds = managedTeams.map((t) => t.id);
-
-    let teamMembers = [];
-    if (teamIds.length) {
-      teamMembers = await User.findAll({
-        where: { is_active: true },
-        include: [
-          {
-            model: Role,
-            where: { value: { [Op.in]: ["sales_rep", "retention"] } },
-            attributes: [],
-          },
-          {
-            model: Team,
-            as: "memberOfTeams",
-            where: { id: { [Op.in]: teamIds } },
-            attributes: [],
-            through: { attributes: [] },
-            required: true,
-          },
-        ],
-        attributes: ["id", "full_name", "email"],
-      });
-    }
-
-    const admins = await User.findAll({
-      where: { is_active: true, id: { [Op.ne]: 1 } },
-      include: [{ model: Role, where: { value: "admin" }, attributes: [] }],
-      attributes: ["id", "full_name", "email"],
-    });
-
-    const self = await User.findByPk(req.user.id, {
-      attributes: ["id", "full_name", "email", "is_active"],
-    });
-    const selfEntry = self && self.is_active ? [{ id: self.id, full_name: self.full_name, email: self.email }] : [];
-
-    const combined = [...selfEntry, ...teamMembers, ...admins];
-    const uniqueById = Array.from(new Map(combined.map((u) => [u.id, u])).values());
-
-    return resSuccess(res, uniqueById);
-  } catch (err) {
-    console.error("Error fetching assignable users for manager:", err);
-    return resError(res, "Server error fetching assignable users.");
-  }
-};
-
 // ✅ Get the manager(s) of the logged-in sales rep's or retention agent's team(s)
 const getMyManager = async (req, res) => {
   try {
@@ -277,7 +214,6 @@ module.exports = {
   getManagers,
   getUnassignedSalesReps,
   getUnassignedManagers,
-  getAssignableUsersForManager,
   getMyManager,
   getAssignees,
 };

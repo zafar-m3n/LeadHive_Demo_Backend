@@ -90,6 +90,10 @@ test("managers assign to themselves, their team or an admin, and nobody assigns 
   const assign = async (as, assignee_id) =>
     (await t.api(as, "POST", "/bulk/assign", { lead_ids: [lead.id], assignee_id, overwrite: true })).status;
 
+  const targets = async (as) => (await t.api(as, "GET", "/bulk/targets")).data.targets.map((u) => u.id).sort((a, b) => a - b);
+  assert.deepEqual(await targets(10), [2, 10, 11, 12]);
+  assert.deepEqual(await targets(2), [2, 10, 11, 12, 20, 21]);
+
   assert.equal(await assign(10, 21), 403);
   assert.equal(await assign(10, 20), 403);
   assert.equal(await assign(10, 12), 200);

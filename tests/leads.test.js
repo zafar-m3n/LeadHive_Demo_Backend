@@ -29,6 +29,12 @@ test("contact details can be cleared but not duplicated", async () => {
   const copy = await t.addLead([], { email: "a@test.com", phone: "+94771234567" });
   assert.equal((await edit(copy, { email: "a@test.com", phone: "+94 77 123 4567", first_name: "New" })).status, 200);
   assert.equal((await t.api(2, "POST", "/leads", { first_name: "x", phone: "94771234567", status_id: 1 })).status, 409);
+
+  // An empty phone field sends just the country code
+  for (const first_name of ["No phone 1", "No phone 2"]) {
+    const res = await t.api(2, "POST", "/leads", { first_name, phone: "+44", status_id: 1 });
+    assert.deepEqual([res.status, res.data.phone], [201, null]);
+  }
   assert.equal((await edit(a, { email: "not an email" })).status, 400);
 });
 
