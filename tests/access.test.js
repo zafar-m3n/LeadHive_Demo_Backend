@@ -63,6 +63,7 @@ test("passwords need at least 8 characters", async () => {
     t.api(created.data.id, "PATCH", "/auth/password/update", { current_password: "12345678", new_password });
   assert.equal((await change("short")).status, 400);
   assert.equal((await change("long enough")).status, 200);
+  await t.models.User.destroy({ where: { id: created.data.id } });
 });
 
 test("deactivated people stay in the user list and can be brought back", async () => {
@@ -75,6 +76,7 @@ test("deactivated people stay in the user list and can be brought back", async (
 
   assert.equal((await t.api(2, "PUT", `/users/${user.id}`, { is_active: true })).status, 200);
   assert.equal((await t.api(40, "GET", "/leads")).status, 200);
+  await user.destroy();
 });
 
 test("too many wrong passwords block that account only", async () => {
