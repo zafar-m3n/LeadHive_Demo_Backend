@@ -49,8 +49,10 @@ const CRLF = "\r\n";
 
 function csvEscape(value) {
   if (value === null || value === undefined) return "";
-  const s = String(value);
+  let s = String(value);
   if (s === "") return "";
+  // Excel runs text that starts like this as a formula; a leading ' makes it plain text. Phone numbers are harmless.
+  if (/^[=+\-@\t\r]/.test(s) && !/^\+?[\d\s().-]+$/.test(s)) s = `'${s}`;
   const needsQuote = /[",\r\n]/.test(s);
   const safe = s.replace(/"/g, '""');
   return needsQuote ? `"${safe}"` : safe;
@@ -132,6 +134,7 @@ const exportDownload = async (req, res) => {
       const rows = await Lead.findAll({
         where,
         include,
+        order: [["id", "ASC"]],
         limit: PAGE_SIZE,
         offset,
         attributes: [

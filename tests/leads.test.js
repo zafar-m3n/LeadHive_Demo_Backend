@@ -74,6 +74,22 @@ test("imports skip known leads and say what was saved when they stop halfway", a
   assert.equal((await send(rows)).body.summary.inserted, 1);
 });
 
+test("an export holds every lead once, in order, without formulas", async () => {
+  const { Lead, LeadSource } = t.models;
+  await LeadSource.create({ id: 9, value: "export", label: "Export" });
+  // One more than the export reads at a time
+  await Lead.bulkCreate(
+    Array.from({ length: 5001 }, (_, i) => ({ first_name: `Lead ${i}`, status_id: 1, source_id: 9, created_by: 2 })),
+  );
+  await Lead.create({ first_name: '=HYPERLINK("x")', company: "-Acme", phone: "+94 77-123 (4567)", status_id: 1, source_id: 9, created_by: 2 });
+
+  const csv = (await t.api(2, "POST", "/leads/export/download", { filters: { source_ids: [9] } })).body;
+  const rows = csv.trim().split("\r\n").slice(1);
+  assert.equal(rows.length, 5002);
+  assert.deepEqual(rows.slice(0, 5001).map((r) => r.split(",")[0]), Array.from({ length: 5001 }, (_, i) => `Lead ${i}`));
+  assert.ok(rows[5001].startsWith(`"'=HYPERLINK(""x"")",,'-Acme,,+94 77-123 (4567),`), rows[5001]);
+});
+
 test("a failed team save changes nothing", async () => {
   const save = (body) => t.api(2, "PUT", "/teams/1", body);
   t.models.TeamMember.bulkCreate = async () => {
