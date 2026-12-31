@@ -1,5 +1,6 @@
 const { Role, LeadStatus, LeadSource, Campaign, User, Team, TeamMember, TeamManager } = require("../models");
 const { resSuccess, resError } = require("../utils/responseUtil");
+const { getScopedUserIds } = require("../utils/leadAccess");
 const { Op } = require("sequelize");
 
 // ==============================
@@ -68,53 +69,6 @@ const getManagers = async (req, res) => {
   } catch (err) {
     console.error("Error fetching managers:", err);
     return resError(res, "Server error fetching managers.");
-  }
-};
-
-// ✅ Get all managers & admins (for assigning leads)
-const getManagersAndAdmins = async (req, res) => {
-  try {
-    const users = await User.findAll({
-      where: { is_active: true, id: { [Op.ne]: 1 } },
-      include: [
-        {
-          model: Role,
-          where: { value: { [Op.in]: ["manager", "admin"] } },
-          attributes: [],
-        },
-      ],
-      attributes: ["id", "full_name", "email"],
-    });
-    return resSuccess(res, users);
-  } catch (err) {
-    console.error("Error fetching managers & admins:", err);
-    return resError(res, "Server error fetching managers & admins.");
-  }
-};
-
-// ✅ Get all team members for a team (uses alias "members")
-const getTeamMembers = async (req, res) => {
-  try {
-    const { teamId } = req.params;
-
-    const team = await Team.findByPk(teamId, {
-      include: [
-        {
-          model: User,
-          as: "members",
-          through: { attributes: [] },
-          attributes: ["id", "full_name", "email"],
-          required: false,
-        },
-      ],
-    });
-
-    if (!team) return resError(res, "Team not found.", 404);
-
-    return resSuccess(res, team.members || []);
-  } catch (err) {
-    console.error("Error fetching team members:", err);
-    return resError(res, "Server error fetching team members.");
   }
 };
 
@@ -289,113 +243,13 @@ const getMyManager = async (req, res) => {
   }
 };
 
-// ✅ Get all managers for a specific team
-const getManagersForTeam = async (req, res) => {
-  try {
-    const { teamId } = req.params;
-
-    const managers = await User.findAll({
-      where: { is_active: true },
-      attributes: ["id", "full_name", "email"],
-      include: [
-        {
-          model: Role,
-          where: { value: "manager" },
-          attributes: [],
-        },
-        {
-          model: Team,
-          as: "managedTeams",
-          where: { id: teamId },
-          attributes: [],
-          through: { attributes: [] },
-          required: true,
-        },
-      ],
-    });
-
-    if (!managers.length) {
-      return resError(res, "No managers found for this team.", 404);
-    }
-
-    return resSuccess(res, managers);
-  } catch (err) {
-    console.error("Error fetching managers for team:", err);
-    return resError(res, "Server error fetching managers for team.");
-  }
-};
-
-const assignManagerToTeam = async (req, res) => {
-  try {
-    const { teamId, userId } = req.body;
-
-    const team = await Team.findByPk(teamId);
-    if (!team) return resError(res, "Team not found", 404);
-
-    const user = await User.findByPk(userId, {
-      include: [{ model: Role, attributes: ["value"] }],
-    });
-    if (!user) return resError(res, "User not found", 404);
-
-    // Optional: ensure user is actually a manager-role
-    const hasManagerRole = Array.isArray(user.Roles)
-      ? user.Roles.some((r) => r.value === "manager")
-      : user.Role && user.Role.value === "manager";
-    // If your model uses User.belongsTo(Role) (not many-to-many), tweak above:
-    // const hasManagerRole = user.Role?.value === "manager";
-
-    // If you strictly require manager role to be assigned:
-    // if (!hasManagerRole) return resError(res, "User is not a manager.", 400);
-
-    const exists = await TeamManager.findOne({
-      where: { team_id: teamId, manager_id: userId },
-    });
-    if (exists) return resError(res, "User is already a manager of this team.", 400);
-
-    await TeamManager.create({ team_id: teamId, manager_id: userId });
-
-    return resSuccess(res, { message: "Manager assigned to team successfully." }, 201);
-  } catch (err) {
-    console.error("Error assigning manager to team:", err);
-    return resError(res, "Server error assigning manager to team.");
-  }
-};
-
-// ✅ Remove a manager from a team
-const removeManagerFromTeam = async (req, res) => {
-  try {
-    const { teamId, userId } = req.body;
-
-    const team = await Team.findByPk(teamId);
-    if (!team) return resError(res, "Team not found", 404);
-
-    const user = await User.findByPk(userId);
-    if (!user) return resError(res, "User not found", 404);
-
-    const manager = await TeamManager.findOne({
-      where: { team_id: teamId, manager_id: userId },
-    });
-
-    if (!manager) return resError(res, "User is not a manager of this team.", 404);
-
-    await manager.destroy();
-
-    return resSuccess(res, { message: "Manager removed from team successfully." });
-  } catch (err) {
-    console.error("Error removing manager from team:", err);
-    return resError(res, "Server error removing manager from team.");
-  }
-};
-
+// ✅ Get everyone whose leads the admin or manager can filter by
 const getAssignees = async (req, res) => {
   try {
-    const role = req.user?.role;
-    if (!["admin", "manager"].includes(role)) {
-      return resError(res, "Forbidden", 403);
-    }
+    const scopedUserIds = await getScopedUserIds(req.user);
 
     const users = await User.findAll({
-      where: { is_active: true, id: { [Op.ne]: 1 } },
+      where: { is_active: true, id: { [Op.ne]: 1, ...(scopedUserIds && { [Op.in]: scopedUserIds }) } },
       attributes: ["id", "full_name", "email"],
       order: [
         ["full_name", "ASC"],
@@ -419,14 +273,9 @@ module.exports = {
   getLeadCampaigns,
   getRoles,
   getManagers,
-  getManagersAndAdmins,
-  getTeamMembers,
   getUnassignedSalesReps,
   getUnassignedManagers,
   getAssignableUsersForManager,
   getMyManager,
-  getManagersForTeam,
-  assignManagerToTeam,
-  removeManagerFromTeam,
   getAssignees,
 };

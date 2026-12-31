@@ -5,53 +5,35 @@ const {
   LeadNote,
   User,
   Role,
-  Team,
-  TeamMember,
-  TeamManager,
   LeadSource,
   LeadStatus,
   Campaign,
 } = require("../models");
 const { sequelize } = require("../config/database");
 const { resSuccess, resError } = require("../utils/responseUtil");
+const {
+  SALES_LIKE_ROLES,
+  HAND_OVER_STATUSES,
+  HAND_OVER_ERROR,
+  getScopedUserIds,
+  leadScope,
+  handOverToAdmin,
+} = require("../utils/leadAccess");
 
 // Subquery: latest assignment row id per lead (re-using style in your leadController)
 const LATEST_ASSIGNMENT_IDS = literal(`(SELECT MAX(id) FROM lead_assignments GROUP BY lead_id)`);
 
-const SALES_LIKE_ROLES = ["sales_rep", "retention"];
-
 // --- Helpers ---------------------------------------------------------------
 
-// Get role value of a user (e.g., "admin" | "manager" | "sales_rep" | "retention")
+// Get role value of an active user (e.g., "admin" | "manager" | "sales_rep" | "retention")
 async function getUserRoleValue(userId) {
-  const u = await User.findByPk(userId, {
+  const u = await User.findOne({
+    where: { id: userId, is_active: true },
     include: [{ model: Role, attributes: ["value"] }],
     attributes: ["id", "role_id"],
   });
   // Your User belongsTo(Role), so Role is singular:
   return u?.Role?.value || null;
-}
-
-// Manager scope check: is a given sales/retention agent in ANY team managed by this manager?
-async function isRepUnderManager(managerId, repId) {
-  // team ids this manager manages
-  const teamsManaged = await TeamManager.findAll({
-    where: { manager_id: managerId },
-    attributes: ["team_id"],
-  });
-  const teamIds = teamsManaged.map((t) => t.team_id);
-  if (!teamIds.length) return false;
-
-  // is rep a member of at least one of those teams
-  const membership = await TeamMember.findOne({
-    where: {
-      team_id: { [Op.in]: teamIds },
-      user_id: repId,
-    },
-    attributes: ["team_id", "user_id"],
-  });
-
-  return !!membership;
 }
 
 // Fetch latest assignment for a batch of leads in one call
@@ -76,11 +58,12 @@ async function getLatestAssignmentsMap(leadIds) {
 // --- Controllers -----------------------------------------------------------
 
 /**
- * POST /api/v1/leads/bulk-assign
+ * POST /api/v1/bulk/assign (also used to assign a single lead)
  * Body: { lead_ids: number[], assignee_id: number, overwrite?: boolean }
  * Rules:
  *  - admin  -> assignee can be any user
- *  - manager-> assignee must be sales_rep/retention AND within manager's teams
+ *  - manager-> assignee must be themself, an agent in their teams, or an admin
+ *  - leads outside the actor's scope are reported as missing
  * Effect:
  *  - append rows to lead_assignments (no DB schema change)
  *  - if overwrite=false, skip leads whose latest assignee is someone else
@@ -120,13 +103,9 @@ const bulkAssign = async (req, res) => {
     if (actorRole === "admin") {
       // Admin can assign to anyone.
     } else if (actorRole === "manager") {
-      if (!SALES_LIKE_ROLES.includes(assigneeRole)) {
-        return resError(res, "Manager can only bulk-assign to sales reps or retention agents.", 403);
-      }
+      const inTeam = (await getScopedUserIds(req.user)).includes(Number(assignee_id));
 
-      const ok = await isRepUnderManager(actorId, assignee_id);
-
-      if (!ok) {
+      if (!inTeam && assigneeRole !== "admin") {
         return resError(res, "Selected agent is not in your managed teams.", 403);
       }
     } else {
@@ -134,7 +113,7 @@ const bulkAssign = async (req, res) => {
     }
 
     const leads = await Lead.findAll({
-      where: { id: { [Op.in]: lead_ids } },
+      where: { [Op.and]: [{ id: { [Op.in]: lead_ids } }, await leadScope(req.user)] },
       attributes: ["id", "status_id"],
       include: [
         {
@@ -297,7 +276,6 @@ const bulkAssign = async (req, res) => {
  */
 const getAssignableTargets = async (req, res) => {
   try {
-    const actorId = req.user?.id;
     const role = req.user?.role;
 
     if (role === "admin") {
@@ -311,28 +289,9 @@ const getAssignableTargets = async (req, res) => {
     }
 
     if (role === "manager") {
-      // team ids this manager manages
-      const managed = await TeamManager.findAll({
-        where: { manager_id: actorId },
-        attributes: ["team_id"],
-      });
-      const teamIds = managed.map((m) => m.team_id);
-      if (!teamIds.length) return resSuccess(res, { role: "manager", targets: [] });
-
-      // distinct sales reps/retention agents in those teams
       const reps = await User.findAll({
-        where: { is_active: true, id: { [Op.ne]: 1 } },
-        include: [
-          { model: Role, where: { value: { [Op.in]: SALES_LIKE_ROLES } }, attributes: [] },
-          {
-            model: Team,
-            as: "memberOfTeams",
-            attributes: [],
-            through: { attributes: [] },
-            where: { id: { [Op.in]: teamIds } },
-            required: true,
-          },
-        ],
+        where: { is_active: true, id: { [Op.ne]: 1, [Op.in]: await getScopedUserIds(req.user) } },
+        include: [{ model: Role, where: { value: { [Op.in]: SALES_LIKE_ROLES } }, attributes: [] }],
         attributes: ["id", "full_name", "email"],
         order: [["full_name", "ASC"]],
       });
@@ -353,8 +312,7 @@ const getAssignableTargets = async (req, res) => {
  *
  * Rules:
  *  - admin  -> may delete any of the provided leads
- *  - manager-> may delete any of the provided leads
- *  - sales_rep/retention -> forbidden
+ *  - manager-> may delete leads held by their own team; others are reported as missing
  *
  * Effect:
  *  - Hard delete leads and their LeadAssignments (no schema change).
@@ -364,21 +322,15 @@ const bulkDeleteLeads = async (req, res) => {
   const t = await sequelize.transaction();
   try {
     const { lead_ids = [] } = req.body || {};
-    const actorRole = req.user?.role; // "admin" | "manager" | "sales_rep" | "retention"
 
     if (!Array.isArray(lead_ids) || lead_ids.length === 0) {
       await t.rollback();
       return resError(res, "lead_ids[] is required.", 400);
     }
 
-    if (SALES_LIKE_ROLES.includes(actorRole)) {
-      await t.rollback();
-      return resError(res, "Forbidden.", 403);
-    }
-
     // 1) Load the leads that exist
     const leads = await Lead.findAll({
-      where: { id: { [Op.in]: lead_ids } },
+      where: { [Op.and]: [{ id: { [Op.in]: lead_ids } }, await leadScope(req.user, t)] },
       attributes: ["id"],
       transaction: t,
     });
@@ -449,7 +401,7 @@ const bulkUpdateStatus = async (req, res) => {
 
     // Load existing leads
     const leads = await Lead.findAll({
-      where: { id: { [Op.in]: lead_ids } },
+      where: { [Op.and]: [{ id: { [Op.in]: lead_ids } }, await leadScope(req.user, t)] },
       attributes: ["id", "status_id"],
       transaction: t,
     });
@@ -478,6 +430,11 @@ const bulkUpdateStatus = async (req, res) => {
         { where: { id: { [Op.in]: idsToUpdate } }, transaction: t },
       );
       updated = count;
+
+      if (HAND_OVER_STATUSES.includes(status.value) && !(await handOverToAdmin(idsToUpdate, actorId, t))) {
+        await t.rollback();
+        return resError(res, HAND_OVER_ERROR, 500);
+      }
     }
 
     await t.commit();
@@ -521,7 +478,7 @@ const bulkUpdateSource = async (req, res) => {
 
     // Load existing leads
     const leads = await Lead.findAll({
-      where: { id: { [Op.in]: lead_ids } },
+      where: { [Op.and]: [{ id: { [Op.in]: lead_ids } }, await leadScope(req.user, t)] },
       attributes: ["id", "source_id"],
       transaction: t,
     });
@@ -593,7 +550,7 @@ const bulkUpdateCampaign = async (req, res) => {
 
     // Load existing leads
     const leads = await Lead.findAll({
-      where: { id: { [Op.in]: lead_ids } },
+      where: { [Op.and]: [{ id: { [Op.in]: lead_ids } }, await leadScope(req.user, t)] },
       attributes: ["id", "campaign_id"],
       transaction: t,
     });

@@ -87,23 +87,6 @@ const getUsers = async (req, res) => {
   }
 };
 
-const getUserById = async (req, res) => {
-  try {
-    const { id } = req.params;
-
-    const user = await User.findByPk(id, {
-      include: [{ model: Role, attributes: ["id", "value", "label"] }],
-    });
-
-    if (!user) return resError(res, "User not found", 404);
-
-    return resSuccess(res, sanitizeUser(user));
-  } catch (err) {
-    console.error("GetUserById Error:", err);
-    return resError(res, "Internal server error", 500);
-  }
-};
-
 const updateUser = async (req, res) => {
   try {
     const { id } = req.params;
@@ -154,7 +137,6 @@ const deleteUser = async (req, res) => {
 module.exports = {
   createUser,
   getUsers,
-  getUserById,
   updateUser,
   deleteUser,
 };

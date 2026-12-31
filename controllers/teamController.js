@@ -267,50 +267,6 @@ const deleteTeam = async (req, res) => {
 };
 
 /**
- * Add a member to a team
- * Body: { user_id }
- */
-const addMemberToTeam = async (req, res) => {
-  try {
-    const { id } = req.params; // team_id
-    const { user_id } = req.body;
-
-    const team = await Team.findByPk(id);
-    if (!team) return resError(res, "Team not found", 404);
-
-    const user = await User.findByPk(user_id);
-    if (!user) return resError(res, "User not found", 404);
-
-    const exists = await TeamMember.findOne({ where: { team_id: id, user_id } });
-    if (exists) return resError(res, "User already in team", 400);
-
-    await TeamMember.create({ team_id: id, user_id });
-    return resSuccess(res, { message: "Member added successfully" }, 201);
-  } catch (err) {
-    console.error("AddMember Error:", err);
-    return resError(res, "Internal server error", 500);
-  }
-};
-
-/**
- * Remove a member from a team
- */
-const removeMemberFromTeam = async (req, res) => {
-  try {
-    const { id, userId } = req.params; // id = team_id, userId = user_id
-
-    const membership = await TeamMember.findOne({ where: { team_id: id, user_id: userId } });
-    if (!membership) return resError(res, "User is not in this team", 404);
-
-    await membership.destroy();
-    return resSuccess(res, { message: "Member removed successfully" });
-  } catch (err) {
-    console.error("RemoveMember Error:", err);
-    return resError(res, "Internal server error", 500);
-  }
-};
-
-/**
  * GET /api/v1/teams/my
  * Get ONE team that the current user manages (via TeamManager)
  * NOTE: if a manager can manage multiple teams, you may want a /my/list endpoint.
@@ -395,8 +351,6 @@ module.exports = {
   getTeamById,
   updateTeam,
   deleteTeam,
-  addMemberToTeam,
-  removeMemberFromTeam,
   getMyTeam,
   removeMemberFromMyTeam,
 };

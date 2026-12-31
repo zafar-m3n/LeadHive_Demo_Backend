@@ -187,7 +187,7 @@ All endpoints are mounted under `/api/v1` and require a `Bearer` JWT unless mark
 | `/leads` | Lead CRUD, assignment, notes |
 | `/leads/upload` | CSV/bulk lead import |
 | `/leads/export` | Filtered CSV export |
-| `/leads/retirement` | Preview/run automated retirement *(admin/manager)* |
+| `/leads/retirement` | Preview/run automated retirement *(admin)* |
 | `/bulk` | Bulk assign, reassign, delete, and field updates |
 | `/lead` | Lead status/source/campaign reference-data CRUD |
 | `/dashboard` | Role-scoped summary dashboards |
@@ -202,7 +202,7 @@ All endpoints are mounted under `/api/v1` and require a `Bearer` JWT unless mark
 | Role | Scope |
 |---|---|
 | **Admin** | Full access — all leads, all teams, all users, all reporting, reference-data administration. |
-| **Manager** | Their own team's leads, reps, and reporting. |
+| **Manager** | Leads held by them or their team, and reporting on that team. Leads held by anyone else are hidden. |
 | **Sales Rep** | Their own assigned leads and personal performance. |
 | **Retention Agent** | Their own assigned (typically retired/reclaimed) leads. |
 

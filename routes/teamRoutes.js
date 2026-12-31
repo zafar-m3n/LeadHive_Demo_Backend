@@ -7,8 +7,6 @@ const {
   getTeamById,
   updateTeam,
   deleteTeam,
-  addMemberToTeam,
-  removeMemberFromTeam,
   getMyTeam,
   removeMemberFromMyTeam,
 } = require("../controllers/teamController");
@@ -41,22 +39,10 @@ router.put("/:id", roleMiddleware(["admin"]), updateTeam);
 // ✅ Delete a team (removes members first, then team)
 router.delete("/:id", roleMiddleware(["admin"]), deleteTeam);
 
-// ✅ Add a member to team
-router.post("/:id/members", roleMiddleware(["admin"]), addMemberToTeam);
-
-/**
- * =============================
- * Admin & Manager routes
- * =============================
- */
-
 // ✅ Get all teams (paginated)
-router.get("/", roleMiddleware(["admin", "manager"]), getTeams);
+router.get("/", roleMiddleware(["admin"]), getTeams);
 
 // ✅ Get team by ID
-router.get("/:id", roleMiddleware(["admin", "manager"]), getTeamById);
-
-// ✅ Remove a member from a team
-router.delete("/:id/members/:userId", roleMiddleware(["admin", "manager"]), removeMemberFromTeam);
+router.get("/:id", roleMiddleware(["admin"]), getTeamById);
 
 module.exports = router;

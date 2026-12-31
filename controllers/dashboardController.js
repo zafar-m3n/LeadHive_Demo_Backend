@@ -1,7 +1,8 @@
-const { Lead, LeadStatus, LeadSource, Campaign, LeadAssignment, Team, TeamMember, TeamManager } = require("../models");
+const { Lead, LeadStatus, LeadSource, Campaign, LeadAssignment, User } = require("../models");
 const { Op, fn, col, literal } = require("sequelize");
 const { resSuccess, resError } = require("../utils/responseUtil");
 const { isRetiredStatusValue } = require("../jobs/leadRetirementJob");
+const { getScopedUserIds, leadIdsHeldBy } = require("../utils/leadAccess");
 
 // ==============================
 // Shared helpers
@@ -238,31 +239,6 @@ const buildSummary = async ({ assigneeIds = null, recentLimit = 10, includeAdmin
   };
 };
 
-/** Resolve manager's assignee scope: self + all users in teams they manage */
-const resolveManagerAssignees = async (managerId) => {
-  const tmRows = await TeamManager.findAll({
-    where: { manager_id: managerId },
-    attributes: ["team_id"],
-    raw: true,
-  });
-
-  const teamIds = tmRows.map((r) => r.team_id);
-
-  if (teamIds.length === 0) {
-    return [managerId];
-  }
-
-  const memberRows = await TeamMember.findAll({
-    where: { team_id: { [Op.in]: teamIds } },
-    attributes: ["user_id"],
-    raw: true,
-  });
-
-  const memberIds = memberRows.map((r) => r.user_id);
-
-  return Array.from(new Set([managerId, ...memberIds]));
-};
-
 // ==============================
 // Role-specific summaries
 // ==============================
@@ -297,41 +273,9 @@ const getManagerSummary = async (req, res) => {
 
     const manager_id = req.user.id;
 
-    const assignee_ids = await resolveManagerAssignees(manager_id);
-
-    const inScopeLeadIds = (() => {
-      if (!assignee_ids?.length) {
-        return literal("(SELECT 0)");
-      }
-
-      const ids = assignee_ids.join(",");
-
-      return literal(`
-        (
-          SELECT la.lead_id
-          FROM lead_assignments la
-          INNER JOIN (
-            SELECT lead_id, MAX(id) AS max_id
-            FROM lead_assignments
-            GROUP BY lead_id
-          ) t ON t.max_id = la.id
-          WHERE la.assignee_id IN (${ids})
-        )
-      `);
-    })();
-
-    const selfLeadIds = literal(`
-      (
-        SELECT la.lead_id
-        FROM lead_assignments la
-        INNER JOIN (
-          SELECT lead_id, MAX(id) AS max_id
-          FROM lead_assignments
-          GROUP BY lead_id
-        ) t ON t.max_id = la.id
-        WHERE la.assignee_id = ${manager_id}
-      )
-    `);
+    const assignee_ids = await getScopedUserIds(req.user);
+    const inScopeLeadIds = leadIdsHeldBy(assignee_ids);
+    const selfLeadIds = leadIdsHeldBy([manager_id]);
 
     const [self_leads, team_leads] = await Promise.all([
       Lead.count({
@@ -349,8 +293,6 @@ const getManagerSummary = async (req, res) => {
         },
       }),
     ]);
-
-    const { User } = require("../models");
 
     const teamUsers = await User.findAll({
       where: {
@@ -438,18 +380,7 @@ const getSalesRepSummary = async (req, res) => {
 
     const userId = req.user.id;
 
-    const latestAssignedToMeLeadIds = literal(`
-      (
-        SELECT la.lead_id
-        FROM lead_assignments la
-        INNER JOIN (
-          SELECT lead_id, MAX(id) AS max_id
-          FROM lead_assignments
-          GROUP BY lead_id
-        ) t ON t.max_id = la.id
-        WHERE la.assignee_id = ${userId}
-      )
-    `);
+    const latestAssignedToMeLeadIds = leadIdsHeldBy([userId]);
 
     const [allStatuses, allSources, allCampaigns] = await Promise.all([
       LeadStatus.findAll({
@@ -687,6 +618,9 @@ const getMyAssignments = async (req, res) => {
     const assignments = await LeadAssignment.findAll({
       where: {
         assignee_id: id,
+        id: {
+          [Op.in]: literal(`(SELECT MAX(id) FROM lead_assignments GROUP BY lead_id)`),
+        },
       },
       include: [
         {

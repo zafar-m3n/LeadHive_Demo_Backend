@@ -5,15 +5,10 @@ const {
   getLeadSources,
   getLeadCampaigns,
   getManagers,
-  getTeamMembers,
   getUnassignedSalesReps,
   getUnassignedManagers,
-  getManagersAndAdmins,
   getAssignableUsersForManager,
   getMyManager,
-  getManagersForTeam,
-  assignManagerToTeam,
-  removeManagerFromTeam,
   getAssignees,
 } = require("../controllers/supportingController");
 
@@ -56,12 +51,6 @@ router.get(
 // ✅ Get all managers (Admin only)
 router.get("/users/managers", authMiddleware, roleMiddleware(["admin"]), getManagers);
 
-// ✅ Get all managers & admins (Admin only)
-router.get("/users/managers-admins", authMiddleware, roleMiddleware(["admin"]), getManagersAndAdmins);
-
-// ✅ Get team members by teamId (Admin and Manager only)
-router.get("/teams/:teamId/members", authMiddleware, roleMiddleware(["admin", "manager"]), getTeamMembers);
-
 // ✅ Get unassigned active sales reps and retention agents (Admin and Manager only)
 router.get("/users/sales/unassigned", authMiddleware, roleMiddleware(["admin", "manager"]), getUnassignedSalesReps);
 
@@ -74,16 +63,7 @@ router.get("/users/assignable", authMiddleware, roleMiddleware(["admin", "manage
 // ✅ Get my manager (for any user)
 router.get("/users/manager", authMiddleware, getMyManager);
 
-// ✅ Get all managers for a specific team (New route)
-router.get("/teams/:teamId/managers", authMiddleware, roleMiddleware(["admin", "manager"]), getManagersForTeam);
-
-// ✅ Assign a manager to a team (Admin only)
-router.post("/teams/:id/managers", authMiddleware, roleMiddleware(["admin"]), assignManagerToTeam);
-
-// ✅ Remove a manager from a team (Admin only)
-router.delete("/teams/:id/managers/:userId", authMiddleware, roleMiddleware(["admin"]), removeManagerFromTeam);
-
-// ✅ Get all assignable users (managers and sales reps) for tasks and notes (Admin, Manager)
+// ✅ Get everyone whose leads can be filtered by (Admin: all, Manager: own team)
 router.get("/users/assignees", authMiddleware, roleMiddleware(["admin", "manager"]), getAssignees);
 
 module.exports = router;

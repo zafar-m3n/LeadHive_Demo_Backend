@@ -2,6 +2,13 @@ const { Op, literal } = require("sequelize");
 const { Lead, LeadStatus, LeadSource, Campaign, User, LeadAssignment, LeadNote } = require("../models");
 const { sequelize } = require("../config/database");
 const { resSuccess, resError } = require("../utils/responseUtil");
+const {
+  HAND_OVER_STATUSES,
+  HAND_OVER_ERROR,
+  leadScope,
+  findScopedLead,
+  handOverToAdmin,
+} = require("../utils/leadAccess");
 
 const LATEST_ASSIGNMENT_IDS = literal(`(SELECT MAX(id) FROM lead_assignments GROUP BY lead_id)`);
 
@@ -13,14 +20,7 @@ const LAST_CONTACTED_AT = literal(`(
 
 const normalizePhoneDigits = (p) => (p ? String(p) : "").replace(/\D+/g, "").slice(0, 32);
 
-const SALES_LIKE_ROLES = ["sales_rep", "retention"];
-
-const buildLatestAssignmentInclude = (
-  assigneeIds = [],
-  assignedFrom = null,
-  assignedTo = null,
-  forceRequired = false,
-) => {
+const buildLatestAssignmentInclude = (assigneeIds = [], assignedFrom = null, assignedTo = null) => {
   const where = { id: { [Op.in]: LATEST_ASSIGNMENT_IDS } };
 
   if (Array.isArray(assigneeIds) && assigneeIds.length > 0) {
@@ -36,7 +36,7 @@ const buildLatestAssignmentInclude = (
   return {
     model: LeadAssignment,
     as: "LeadAssignments",
-    required: forceRequired || (Array.isArray(assigneeIds) && assigneeIds.length > 0) || !!(assignedFrom || assignedTo),
+    required: (Array.isArray(assigneeIds) && assigneeIds.length > 0) || !!(assignedFrom || assignedTo),
     where,
     include: [
       {
@@ -147,8 +147,6 @@ const createLead = async (req, res) => {
 
 const getLeads = async (req, res) => {
   try {
-    const { role, id: userId } = req.user;
-
     const {
       status_ids,
       source_ids,
@@ -163,7 +161,7 @@ const getLeads = async (req, res) => {
       assigned_to,
     } = req.query;
 
-    const where = {};
+    const where = { [Op.and]: [await leadScope(req.user)] };
 
     if (status_ids) {
       const ids = status_ids
@@ -267,16 +265,7 @@ const getLeads = async (req, res) => {
     const pageLimit = parseInt(limit, 10);
     const offset = (pageNum - 1) * pageLimit;
 
-    const needDateFilter = !!(assignedFrom || assignedTo);
-
-    const latestInclude = SALES_LIKE_ROLES.includes(role)
-      ? buildLatestAssignmentInclude([userId], assignedFrom, assignedTo, true)
-      : buildLatestAssignmentInclude(
-          parsedAssigneeIds,
-          assignedFrom,
-          assignedTo,
-          needDateFilter || parsedAssigneeIds.length > 0,
-        );
+    const latestInclude = buildLatestAssignmentInclude(parsedAssigneeIds, assignedFrom, assignedTo);
 
     const { count, rows } = await Lead.findAndCountAll({
       where,
@@ -396,6 +385,8 @@ const getLeadById = async (req, res) => {
   try {
     const { id } = req.params;
 
+    if (!(await findScopedLead(req.user, id, { attributes: ["id"] }))) return resError(res, "Lead not found", 404);
+
     const lead = await Lead.findByPk(id, {
       attributes: {
         include: [[LAST_CONTACTED_AT, "last_contacted_at"]],
@@ -424,8 +415,6 @@ const getLeadById = async (req, res) => {
       ],
     });
 
-    if (!lead) return resError(res, "Lead not found", 404);
-
     return resSuccess(res, lead);
   } catch (err) {
     console.error("GetLeadById Error:", err);
@@ -439,27 +428,11 @@ const updateLead = async (req, res) => {
   try {
     const { id } = req.params;
 
-    const lead = await Lead.findByPk(id, { transaction: t });
+    const lead = await findScopedLead(req.user, id, { transaction: t });
 
     if (!lead) {
       await t.rollback();
       return resError(res, "Lead not found", 404);
-    }
-
-    if (SALES_LIKE_ROLES.includes(req.user.role)) {
-      const latest = await LeadAssignment.findOne({
-        where: { lead_id: id },
-        order: [["id", "DESC"]],
-        attributes: ["assignee_id"],
-        transaction: t,
-      });
-
-      const currentAssigneeId = latest?.assignee_id ?? null;
-
-      if (currentAssigneeId !== req.user.id) {
-        await t.rollback();
-        return resError(res, "Sales rep can only update leads assigned to them", 403);
-      }
     }
 
     const {
@@ -472,25 +445,22 @@ const updateLead = async (req, res) => {
       status_id,
       source_id,
       campaign_id,
-      assignee_id,
       notes,
       note_datetime,
     } = req.body;
 
-    let nextStatus = null;
-    let shouldReassignToAdmin = false;
+    let shouldHandOver = false;
 
     if (status_id !== undefined && status_id !== null) {
-      nextStatus = await LeadStatus.findByPk(status_id, { transaction: t });
+      const nextStatus = await LeadStatus.findByPk(status_id, { transaction: t });
 
       if (!nextStatus) {
         await t.rollback();
         return resError(res, "Invalid status_id", 400);
       }
 
-      const nextStatusValue = String(nextStatus.value || "").toLowerCase();
-
-      shouldReassignToAdmin = ["converted", "invalid_number"].includes(nextStatusValue);
+      // Only when the status changes: editing a lead that was already sold must not move it again.
+      shouldHandOver = nextStatus.id !== lead.status_id && HAND_OVER_STATUSES.includes(nextStatus.value);
     }
 
     if (first_name !== undefined) lead.first_name = first_name;
@@ -520,60 +490,7 @@ const updateLead = async (req, res) => {
 
     const hasIncomingNote = typeof notes === "string" && notes.trim().length > 0;
 
-    let adminAssigningToAgent = false;
-    let targetAssignee = null;
-
-    if (assignee_id !== undefined && assignee_id !== null && assignee_id !== "") {
-      if (req.user.role !== "admin") {
-        await t.rollback();
-        return resError(res, "Only admin can assign leads from this update", 403);
-      }
-
-      targetAssignee = await User.findByPk(assignee_id, {
-        attributes: ["id", "full_name", "email", "role_id", "role"],
-        transaction: t,
-      });
-
-      if (!targetAssignee) {
-        await t.rollback();
-        return resError(res, "Assignee not found", 404);
-      }
-
-      adminAssigningToAgent = true;
-    }
-
-    if (adminAssigningToAgent && !shouldReassignToAdmin) {
-      const existingAssignmentCount = await LeadAssignment.count({
-        where: { lead_id: lead.id },
-        transaction: t,
-      });
-
-      const existingNoteCount = await LeadNote.count({
-        where: { lead_id: lead.id },
-        transaction: t,
-      });
-
-      const hasNoPreviousAssignments = existingAssignmentCount === 0;
-      const hasNoNotes = existingNoteCount === 0 && !hasIncomingNote;
-
-      if (hasNoPreviousAssignments && hasNoNotes) {
-        const assignedStatus = await LeadStatus.findOne({
-          where: { value: "assigned" },
-          transaction: t,
-        });
-
-        if (!assignedStatus) {
-          await t.rollback();
-          return resError(res, "Assigned status not found", 500);
-        }
-
-        lead.status_id = assignedStatus.id;
-      } else if (status_id !== undefined) {
-        lead.status_id = status_id;
-      }
-    } else if (status_id !== undefined) {
-      lead.status_id = status_id;
-    }
+    if (status_id !== undefined) lead.status_id = status_id;
 
     lead.updated_by = req.user.id;
 
@@ -593,43 +510,9 @@ const updateLead = async (req, res) => {
       await LeadNote.create(notePayload, { transaction: t });
     }
 
-    if (adminAssigningToAgent && !shouldReassignToAdmin) {
-      await LeadAssignment.create(
-        {
-          lead_id: lead.id,
-          assignee_id: targetAssignee.id,
-          assigned_by: req.user.id,
-        },
-        { transaction: t },
-      );
-    }
-
-    if (shouldReassignToAdmin) {
-      const adminEmail = process.env.NODE_LEADHIVE_RETIREMENT_REASSIGN_EMAIL;
-
-      if (!adminEmail) {
-        await t.rollback();
-        return resError(res, "Retirement reassignment admin email is not configured", 500);
-      }
-
-      const adminUser = await User.findOne({
-        where: { email: adminEmail },
-        transaction: t,
-      });
-
-      if (!adminUser) {
-        await t.rollback();
-        return resError(res, "Retirement reassignment admin user not found", 404);
-      }
-
-      await LeadAssignment.create(
-        {
-          lead_id: lead.id,
-          assignee_id: adminUser.id,
-          assigned_by: req.user.id,
-        },
-        { transaction: t },
-      );
+    if (shouldHandOver && !(await handOverToAdmin([lead.id], req.user.id, t))) {
+      await t.rollback();
+      return resError(res, HAND_OVER_ERROR, 500);
     }
 
     await t.commit();
@@ -649,7 +532,7 @@ const deleteLead = async (req, res) => {
   try {
     const { id } = req.params;
 
-    const lead = await Lead.findByPk(id);
+    const lead = await findScopedLead(req.user, id);
 
     if (!lead) return resError(res, "Lead not found", 404);
 
@@ -658,56 +541,6 @@ const deleteLead = async (req, res) => {
     return resSuccess(res, { message: "Lead deleted successfully" });
   } catch (err) {
     console.error("DeleteLead Error:", err);
-    return resError(res, "Internal server error", 500);
-  }
-};
-
-const assignLead = async (req, res) => {
-  try {
-    const { id } = req.params;
-    const { assignee_id } = req.body;
-
-    const lead = await Lead.findByPk(id);
-
-    if (!lead) return resError(res, "Lead not found", 404);
-
-    const user = await User.findByPk(assignee_id);
-
-    if (!user) return resError(res, "Assignee not found", 404);
-
-    const assignment = await LeadAssignment.create({
-      lead_id: id,
-      assignee_id,
-      assigned_by: req.user.id,
-    });
-
-    return resSuccess(res, assignment, 201);
-  } catch (err) {
-    console.error("AssignLead Error:", err);
-    return resError(res, "Internal server error", 500);
-  }
-};
-
-const getLeadAssignments = async (req, res) => {
-  try {
-    const { id } = req.params;
-
-    const lead = await Lead.findByPk(id);
-
-    if (!lead) return resError(res, "Lead not found", 404);
-
-    const assignments = await LeadAssignment.findAll({
-      where: { lead_id: id },
-      include: [
-        { model: User, as: "assignee", attributes: ["id", "full_name", "email"] },
-        { model: User, as: "assigner", attributes: ["id", "full_name", "email"] },
-      ],
-      order: [["assigned_at", "DESC"]],
-    });
-
-    return resSuccess(res, assignments);
-  } catch (err) {
-    console.error("GetLeadAssignments Error:", err);
     return resError(res, "Internal server error", 500);
   }
 };
@@ -724,10 +557,14 @@ const updateLeadNote = async (req, res) => {
       return resError(res, "Note body is required", 400);
     }
 
-    const note = await LeadNote.findOne({
-      where: { id: noteId, lead_id: leadId },
-      transaction: t,
-    });
+    const lead = await findScopedLead(req.user, leadId, { transaction: t });
+
+    const note =
+      lead &&
+      (await LeadNote.findOne({
+        where: { id: noteId, lead_id: leadId },
+        transaction: t,
+      }));
 
     if (!note) {
       await t.rollback();
@@ -738,12 +575,8 @@ const updateLeadNote = async (req, res) => {
 
     await note.save({ transaction: t });
 
-    const lead = await Lead.findByPk(leadId, { transaction: t });
-
-    if (lead) {
-      lead.updated_by = req.user.id;
-      await lead.save({ transaction: t });
-    }
+    lead.updated_by = req.user.id;
+    await lead.save({ transaction: t });
 
     await t.commit();
     return resSuccess(res, note);
@@ -761,15 +594,12 @@ const updateLeadNote = async (req, res) => {
 const deleteLeadNote = async (req, res) => {
   try {
     const { leadId, noteId } = req.params;
-    const { role } = req.user;
 
-    if (role !== "admin" && role !== "manager") {
-      return resError(res, "You are not authorized to delete notes.", 403);
-    }
-
-    const note = await LeadNote.findOne({
-      where: { id: noteId, lead_id: leadId },
-    });
+    const note =
+      (await findScopedLead(req.user, leadId, { attributes: ["id"] })) &&
+      (await LeadNote.findOne({
+        where: { id: noteId, lead_id: leadId },
+      }));
 
     if (!note) {
       return resError(res, "Note not found.", 404);
@@ -790,8 +620,6 @@ module.exports = {
   getLeadById,
   updateLead,
   deleteLead,
-  assignLead,
-  getLeadAssignments,
   updateLeadNote,
   deleteLeadNote,
 };

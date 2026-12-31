@@ -13,8 +13,8 @@ const roleMiddleware = require("../middlewares/roleMiddleware");
 // All routes require authentication
 router.use(authMiddleware);
 
-// Admin & Manager only
-router.get("/preview", roleMiddleware(["admin", "manager"]), previewRetirement);
-router.post("/run", roleMiddleware(["admin", "manager"]), runRetirementNow);
+// Admin only: a run moves leads of every team
+router.get("/preview", roleMiddleware(["admin"]), previewRetirement);
+router.post("/run", roleMiddleware(["admin"]), runRetirementNow);
 
 module.exports = router;
