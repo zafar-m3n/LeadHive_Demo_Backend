@@ -26,7 +26,6 @@ It's a REST API: role-aware, transaction-safe on every multi-step write, and bui
 - JWT-based login/session handling — stateless, no server-side session store to manage.
 - Self-service registration and login, with passwords hashed via bcrypt before they ever touch the database.
 - A four-tier role system (**Admin**, **Manager**, **Sales Rep**, **Retention Agent**), enforced on every route via role-based middleware — not just hidden in the frontend.
-- An office-network gate: non-admin roles can be restricted to authenticate only from an approved office IP, so field access to the CRM can be locked down without a VPN.
 - Authenticated profile lookup and self-service password changes.
 
 ### 🧾 Lead Management
@@ -150,7 +149,6 @@ The API listens on `NODE_LEADHIVE_PORT` (defaults to `8080`) and expects a MySQL
 | `NODE_LEADHIVE_JWT_SECRET` | yes | Signs and verifies auth tokens. |
 | `NODE_LEADHIVE_BCRYPT_SALT_ROUNDS` | no | Bcrypt cost factor. Defaults to `10`. |
 | `NODE_LEADHIVE_FRONTEND_URL` | yes | Allowed CORS origin for the frontend app. |
-| `NODE_LEADHIVE_OFFICE_STATIC_IP` | no | If set, non-admin logins are restricted to this IP. |
 | `NODE_LEADHIVE_RETIREMENT_ENABLED` | no | Set to `true` to start the retirement cron job. |
 | `NODE_LEADHIVE_RETIREMENT_CRON` | no | Cron expression for retirement runs. Defaults to `0 8 * * *` (daily, 8am). |
 | `NODE_LEADHIVE_RETIREMENT_DAYS` | no | Inactivity window, in days, before a lead is eligible for retirement. Defaults to `14`. |
